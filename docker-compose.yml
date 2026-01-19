@@ -1,32 +1,43 @@
 services:
-  # --- API Backend (Fastify + Node) ---
-  backend:
-    build: ./backend
-    container_name: crm_backend
-    restart: always
-    ports:
-      # Host 3000 -> Container 3000
-      - "3000:3000"
-    env_file:
-      - .env
-    volumes:
-      - ./backend/src:/app/src
-      - /app/node_modules
-    command: npm run dev
+  # O serviço 'db' foi removido pois você está usando NeonDB (Nuvem)
 
-  # --- Frontend App (Next.js) ---
-  frontend:
-    build: ./frontend
-    container_name: crm_frontend
-    restart: always
+  backend:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
     ports:
-      # Host 3001 -> Container 3000 (Acessar no navegador via localhost:3001)
-      - "3001:3000" 
-    volumes:
-      - ./frontend/src:/app/src
-      - ./frontend/public:/app/public
-      - /app/node_modules
+      - "3000:3000"
     environment:
-      # Aponta para o backend na porta 3000
-      - NEXT_PUBLIC_API_URL=http://localhost:3000
-    command: npm run dev
+      # CORREÇÃO CRÍTICA: Pega a URL completa do NeonDB direto do .env
+      - DATABASE_URL=${DATABASE_URL}
+      
+      # Outras variáveis repassadas do .env
+      - NODE_ENV=${NODE_ENV}
+      - JWT_SECRET=${JWT_SECRET}
+      - FRONTEND_URL=${FRONTEND_URL}
+      
+      # Configurações de E-mail
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASS=${SMTP_PASS}
+      - SMTP_FROM=${SMTP_FROM}
+      - SMTP_SECURE=${SMTP_SECURE}
+    volumes:
+      - ./backend/src:/app/src # Hot Reload
+    # 'depends_on: - db' removido pois não dependemos mais de banco local
+
+  frontend:
+    build: 
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3000"
+    environment:
+      # Pega do .env para garantir consistência
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+    volumes:
+      - ./frontend/src:/app/src # Hot Reload
+      - ./frontend/public:/app/public
+    depends_on:
+      - backend

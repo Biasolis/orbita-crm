@@ -239,7 +239,7 @@ export async function leadRoutes(app: FastifyInstance) {
     });
 
     const data = createSchema.parse(request.body);
-    const { tenantId, role } = request.user!;
+    const { tenantId, role, userId } = request.user!; // Adicionado userId aqui
     const client = await db.getClient();
 
     try {
@@ -299,7 +299,7 @@ export async function leadRoutes(app: FastifyInstance) {
       await client.query(`
         INSERT INTO lead_logs (lead_id, user_id, action, details) 
         VALUES ($1, $2, 'created', $3)
-      `, [newLead.id, request.user.userId, JSON.stringify({ source: 'manual', role })]);
+      `, [newLead.id, userId, JSON.stringify({ source: 'manual', role })]); // Usando variável userId segura
 
       // 4. NOTIFICATION & LOG (Se foi atribuído)
       if (assignedUserId) {
@@ -328,7 +328,8 @@ export async function leadRoutes(app: FastifyInstance) {
   });
 
   app.post('/import', async (request, reply) => {
-    if (request.user?.role === 'agent') {
+    // CORREÇÃO: Uso de ! em vez de ? para evitar erro de build
+    if (request.user!.role === 'agent') {
         return reply.status(403).send({ error: 'Apenas administradores podem importar leads.' });
     }
 
@@ -448,7 +449,8 @@ export async function leadRoutes(app: FastifyInstance) {
   });
 
   app.delete('/:id', async (request, reply) => {
-      if (request.user?.role === 'agent') {
+      // CORREÇÃO: Uso de ! em vez de ? para evitar erro de build
+      if (request.user!.role === 'agent') {
           return reply.status(403).send({ error: 'Vendedores não podem excluir leads.' });
       }
 

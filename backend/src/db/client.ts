@@ -1,42 +1,29 @@
-import { Pool, QueryResult } from 'pg';
-import dotenv from 'dotenv';
+import { Pool } from 'pg';
 
-dotenv.config();
+// O NeonDB exige SSL. 
+// A string de conexão já possui "?sslmode=require", então removemos o "ssl: false".
+// Para garantir compatibilidade com Neon, podemos forçar ssl: true se for produção ou se a URL pedir.
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL is missing in .env file');
-}
+const isProduction = process.env.NODE_ENV === 'production';
+const connectionString = process.env.DATABASE_URL;
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: {
-    rejectUnauthorized: false
-  },
+  connectionString,
+  // Ajuste para aceitar SSL do NeonDB (e outros bancos em nuvem)
+  ssl: connectionString?.includes('sslmode=require') ? true : undefined,
+  
   max: 20,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 60000, // Aumentado para 60s (NeonDB cold start)
-  keepAlive: true, // Mantém a conexão viva
+  connectionTimeoutMillis: 10000,
 });
 
-// Tratamento de erro no pool para evitar crash do backend
 pool.on('error', (err, client) => {
-  console.error('Unexpected error on idle client', err);
-  // Não lança erro, apenas loga. O pool tentará reconectar.
+  console.error('❌ Erro inesperado no client do Banco de Dados', err);
+  // Não mata o processo em dev para evitar crash total se a internet oscilar
+  if (isProduction) process.exit(-1);
 });
 
 export const db = {
-  query: async (text: string, params?: any[]): Promise<QueryResult> => {
-    const start = Date.now();
-    try {
-      const res = await pool.query(text, params);
-      return res;
-    } catch (error) {
-      console.error('Error executing query', { text, error });
-      throw error;
-    }
-  },
-  getClient: async () => {
-    const client = await pool.connect();
-    return client;
-  }
+  query: (text: string, params?: any[]) => pool.query(text, params),
+  getClient: () => pool.connect(),
 };

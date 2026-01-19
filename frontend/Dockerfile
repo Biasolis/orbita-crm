@@ -2,17 +2,13 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-# Copia arquivos de dependência
-COPY package.json ./
-
 # Instala dependências
+COPY package.json package-lock.json* ./
 RUN npm install
 
 # Copia o código fonte
 COPY . .
 
-# --- EXPOE 3000 ---
+# Expõe a porta e roda em modo de desenvolvimento
 EXPOSE 3000
-
-# Comando de inicialização
 CMD ["npm", "run", "dev"]
