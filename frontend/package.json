@@ -21,6 +21,8 @@
     "react-dom": "19.2.1",
     "react-hook-form": "^7.68.0",
     "recharts": "^3.5.1",
+    "sip.js": "^0.21.2",
+    "socket.io-client": "^4.8.3",
     "zod": "^4.1.13"
   },
   "devDependencies": {

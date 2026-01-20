@@ -1,5 +1,27 @@
 services:
-  # --- Banco de Dados (Se não usar um gerenciado como Supabase/Neon) ---
+  # --- Reverse Proxy (Traefik) ---
+  traefik:
+    image: traefik:v2.10
+    restart: always
+    command:
+      - "--api.insecure=false" # Painel seguro
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.myresolver.acme.tlschallenge=true"
+      # - "--certificatesresolvers.myresolver.acme.email=seu-email@dominio.com" # Definir no .env ou hardcoded
+      - "--certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "./letsencrypt:/letsencrypt"
+    networks:
+      - crm_net
+
+  # --- Banco de Dados ---
   db:
     image: postgres:15-alpine
     restart: always
@@ -9,8 +31,9 @@ services:
       POSTGRES_DB: ${DB_NAME}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432" # Opcional: feche essa porta em produção se backend e db estiverem na mesma rede interna
+    networks:
+      - crm_net
+    # Porta 5432 não exposta para fora, apenas rede interna para segurança
 
   # --- Backend ---
   backend:
@@ -18,19 +41,23 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: always
-    ports:
-      - "3000:3000"
     environment:
       - DATABASE_URL=postgresql://${DB_USER}:${DB_PASS}@db:5432/${DB_NAME}
       - JWT_SECRET=${JWT_SECRET}
-      - SMTP_HOST=${SMTP_HOST}
-      - SMTP_PORT=${SMTP_PORT}
-      - SMTP_USER=${SMTP_USER}
-      - SMTP_PASS=${SMTP_PASS}
-      - SMTP_FROM=${SMTP_FROM}
-      - FRONTEND_URL=${FRONTEND_URL} # Ex: https://crm.suaempresa.com
+      - PORT=3000
+      # URLs para CORS e Redirecionamentos
+      - FRONTEND_URL=https://${DOMAIN}
+      - API_URL=https://api.${DOMAIN}
     depends_on:
       - db
+    networks:
+      - crm_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.backend.rule=Host(`api.${DOMAIN}`)"
+      - "traefik.http.routers.backend.entrypoints=websecure"
+      - "traefik.http.routers.backend.tls.certresolver=myresolver"
+      - "traefik.http.services.backend.loadbalancer.server.port=3000"
 
   # --- Frontend ---
   frontend:
@@ -38,11 +65,22 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     restart: always
-    ports:
-      - "3001:3000"
     environment:
-      # URL pública do backend (acessível pelo navegador do usuário)
-      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} # Ex: https://api.suaempresa.com
+      - NEXT_PUBLIC_API_URL=https://api.${DOMAIN}
+    depends_on:
+      - backend
+    networks:
+      - crm_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.frontend.rule=Host(`${DOMAIN}`)"
+      - "traefik.http.routers.frontend.entrypoints=websecure"
+      - "traefik.http.routers.frontend.tls.certresolver=myresolver"
+      - "traefik.http.services.frontend.loadbalancer.server.port=3000"
 
 volumes:
   postgres_data:
+
+networks:
+  crm_net:
+    driver: bridge

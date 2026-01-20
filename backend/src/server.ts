@@ -1,6 +1,7 @@
 import Fastify, { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import dotenv from 'dotenv';
+import fastifySocketIO from 'fastify-socket.io';
 import { db } from './db/client';
 
 // Importação das Rotas
@@ -20,7 +21,9 @@ import { webhookRoutes } from './routes/webhooks';
 import { analyticsRoutes } from './routes/analytics';
 import { adminRoutes } from './routes/admin';
 import { publicApiRoutes } from './routes/public_api';
-import { notificationRoutes } from './routes/notifications'; 
+import { notificationRoutes } from './routes/notifications';
+import { chatRoutes } from './routes/chat'; // <--- Importação do Chat
+import { callRoutes } from './routes/calls'; // <--- Importação das Chamadas (Correção do 404)
 
 dotenv.config();
 
@@ -30,6 +33,14 @@ const server: FastifyInstance = Fastify({ logger: true });
 server.register(cors, {
   origin: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+});
+
+// Registro do Socket.IO
+server.register(fastifySocketIO, {
+  cors: {
+    origin: "*", 
+    methods: ["GET", "POST"]
+  }
 });
 
 server.get('/', async () => { return { message: 'CRM SaaS API Running 🚀' }; });
@@ -60,12 +71,39 @@ server.register(webhookRoutes, { prefix: '/api/webhooks' });
 server.register(analyticsRoutes, { prefix: '/api/analytics' });
 server.register(adminRoutes, { prefix: '/api/admin' });
 server.register(publicApiRoutes, { prefix: '/api/public' });
-server.register(notificationRoutes, { prefix: '/api/notifications' }); 
+server.register(notificationRoutes, { prefix: '/api/notifications' });
+
+// --- NOVAS ROTAS ---
+server.register(chatRoutes, { prefix: '/api/chat' });
+server.register(callRoutes, { prefix: '/api/calls' }); // <--- Registro da Rota de Chamadas
 
 const start = async () => {
   try {
-    // --- PORTA 3000 (ORIGINAL) ---
     const port = parseInt(process.env.PORT || '3000'); 
+    
+    await server.ready();
+    
+    // Configuração de eventos Socket.IO
+    server.io.on("connection", (socket) => {
+      console.log("Websocket connected:", socket.id);
+      
+      socket.on("join_tenant", (tenantId) => {
+        socket.join(`tenant_${tenantId}`);
+      });
+
+      socket.on("join_group", (groupId) => {
+        socket.join(`group_${groupId}`);
+      });
+
+      socket.on("leave_group", (groupId) => {
+        socket.leave(`group_${groupId}`);
+      });
+
+      socket.on("disconnect", () => {
+        console.log("Websocket disconnected:", socket.id);
+      });
+    });
+
     await server.listen({ port, host: '0.0.0.0' });
     console.log(`🚀 Server running on port ${port}`);
   } catch (err) {

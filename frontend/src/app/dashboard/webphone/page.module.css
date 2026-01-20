@@ -1,0 +1,174 @@
+.container {
+  display: flex;
+  height: calc(100vh - 100px);
+  gap: 2rem;
+  padding: 1.5rem;
+  background-color: #f8fafc;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+/* --- DISCADOR --- */
+.phonePanel {
+  background: white;
+  width: 100%;
+  max-width: 380px;
+  border-radius: 24px;
+  padding: 2.5rem;
+  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.05);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 1px solid #e2e8f0;
+}
+
+.statusDisplay {
+  margin-bottom: 2rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background-color: #f1f5f9;
+  padding: 0.5rem 1rem;
+  border-radius: 99px;
+  color: #64748b;
+  transition: all 0.3s ease;
+}
+
+.statusActive {
+  background-color: #ecfdf5; 
+  color: #059669; 
+  border: 1px solid #a7f3d0;
+}
+
+.inputArea {
+  width: 100%;
+  position: relative;
+  margin-bottom: 2rem;
+}
+
+.displayInput {
+  width: 100%;
+  text-align: center;
+  font-size: 2rem;
+  font-weight: 300;
+  color: #1e293b;
+  border: none;
+  border-bottom: 2px solid #e2e8f0;
+  padding-bottom: 0.5rem;
+  outline: none;
+  background: transparent;
+  letter-spacing: 2px;
+}
+
+.deleteBtn {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #94a3b8;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.deleteBtn:hover { color: #ef4444; }
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  width: 100%;
+  margin-bottom: 2.5rem;
+}
+
+.key {
+  height: 60px;
+  border-radius: 16px;
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: #334155;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.key:hover { background-color: #f8fafc; transform: translateY(-2px); box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+.key:active { transform: translateY(0); background-color: #f1f5f9; }
+
+/* Botões de Ação */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.actionBtn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  background-color: #f1f5f9;
+  color: #64748b;
+  transition: all 0.2s;
+}
+.actionBtn:hover { background-color: #e2e8f0; }
+.btnActive { background-color: #1e293b; color: white; }
+
+.callBtn {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 10px 20px -5px rgba(0,0,0,0.2);
+}
+.callBtn:hover { transform: scale(1.05); }
+
+.dialBtn { background-color: #22c55e; }
+.dialBtn:hover { background-color: #16a34a; }
+
+.hangupBtn { background-color: #ef4444; }
+.hangupBtn:hover { background-color: #dc2626; }
+
+/* --- HISTÓRICO --- */
+.infoPanel {
+  flex: 1;
+  max-width: 450px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: white;
+  padding: 1.5rem;
+  border-radius: 24px;
+  border: 1px solid #e2e8f0;
+}
+
+.historyList {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 0.5rem;
+}
+
+.historyItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.75rem;
+  border-radius: 12px;
+  margin-bottom: 0.5rem;
+  transition: background 0.2s;
+  border: 1px solid transparent;
+}
+
+.historyItem:hover {
+  background-color: #f8fafc;
+  border-color: #f1f5f9;
+}
