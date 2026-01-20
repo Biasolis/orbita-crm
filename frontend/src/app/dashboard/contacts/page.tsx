@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation'; // <--- 1. Importação do Router
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -40,6 +41,7 @@ const contactSchema = z.object({
 type ContactFormData = z.infer<typeof contactSchema>;
 
 export default function ContactsPage() {
+  const router = useRouter(); // <--- 2. Instância do Router
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   
@@ -70,7 +72,7 @@ export default function ContactsPage() {
   async function fetchContacts() {
     try {
       const response = await api.get('/api/contacts');
-      setContacts(response.data.data || response.data); // Ajuste para garantir array
+      setContacts(response.data.data || response.data); 
     } catch (error) {
       console.error('Erro ao buscar contatos:', error);
     } finally {
@@ -79,7 +81,6 @@ export default function ContactsPage() {
   }
 
   useEffect(() => {
-    // 1. Identificar Role do Usuário
     const userData = localStorage.getItem('crm_user');
     if (userData) {
         try { setUserRole(JSON.parse(userData).role); } catch (e) { console.error(e); }
@@ -93,6 +94,13 @@ export default function ContactsPage() {
   }, []);
 
   // --- Actions ---
+
+  // 3. Função para Redirecionar para o Webphone
+  const handleCall = (phone: string) => {
+    // Remove caracteres não numéricos para enviar limpo na URL
+    const cleanNumber = phone.replace(/\D/g, '');
+    router.push(`/dashboard/webphone?number=${cleanNumber}`);
+  };
 
   function handleOpenModal(contact?: Contact) {
     if (contact) {
@@ -229,7 +237,6 @@ export default function ContactsPage() {
               {contacts.map((contact) => (
                 <tr key={contact.id}>
                   <td>
-                    {/* Link para a página de detalhes 360º */}
                     <Link href={`/dashboard/contacts/${contact.id}`} style={{textDecoration: 'none', color: 'inherit'}}>
                         <strong style={{cursor: 'pointer'}}>{contact.name}</strong>
                     </Link>
@@ -250,16 +257,28 @@ export default function ContactsPage() {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.8rem', alignItems: 'center' }}>
+                      
+                      {/* --- BOTÃO DE LIGAR (NOVO) --- */}
+                      {contact.mobile && (
+                        <button 
+                          onClick={() => handleCall(contact.mobile!)} 
+                          title="Ligar" 
+                          style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#16a34a' }}
+                        >
+                          <Phone size={18} />
+                        </button>
+                      )}
+
                       {chatwootUrl && contact.email && (
                         <button onClick={() => openChatwoot(contact.email!)} title="Abrir no Chatwoot" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#2563eb' }}>
                           <MessageSquare size={18} />
                         </button>
                       )}
+                      
                       <button onClick={() => handleOpenModal(contact)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#6b7280' }} title="Editar">
                         <Edit2 size={18} />
                       </button>
                       
-                      {/* Oculta botão de excluir para vendedores */}
                       {userRole !== 'agent' && (
                         <button onClick={() => handleDeleteContact(contact.id)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#ef4444' }} title="Excluir">
                             <Trash2 size={18} />
@@ -274,7 +293,7 @@ export default function ContactsPage() {
         )}
       </div>
 
-      {/* Modal Criar/Editar */}
+      {/* Modal Criar/Editar (Mantido igual) */}
       {isModalOpen && (
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>

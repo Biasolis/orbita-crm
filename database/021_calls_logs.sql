@@ -10,3 +10,5 @@ CREATE TABLE IF NOT EXISTS call_logs (
     started_at TIMESTAMP DEFAULT NOW(),
     ended_at TIMESTAMP
 );
+
+ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS phone_number VARCHAR(50);

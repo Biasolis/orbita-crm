@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import fastifySocketIO from 'fastify-socket.io';
 import { db } from './db/client';
 
-// Importação das Rotas
+// --- Importação das Rotas ---
 import { tenantRoutes } from './routes/tenants';
 import { userRoutes } from './routes/users';
 import { authRoutes } from './routes/auth';
@@ -22,8 +22,9 @@ import { analyticsRoutes } from './routes/analytics';
 import { adminRoutes } from './routes/admin';
 import { publicApiRoutes } from './routes/public_api';
 import { notificationRoutes } from './routes/notifications';
-import { chatRoutes } from './routes/chat'; // <--- Importação do Chat
-import { callRoutes } from './routes/calls'; // <--- Importação das Chamadas (Correção do 404)
+import { chatRoutes } from './routes/chat';
+import { callRoutes } from './routes/calls';
+import { pabxRoutes } from './routes/pabx'; // <--- NOVA ROTA PABX
 
 dotenv.config();
 
@@ -31,7 +32,7 @@ const server: FastifyInstance = Fastify({ logger: true });
 
 // Configuração do CORS
 server.register(cors, {
-  origin: true,
+  origin: true, // Em produção, ajuste para o domínio do frontend
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
 });
 
@@ -54,7 +55,7 @@ server.get('/health', async (request, reply) => {
   }
 });
 
-// Registro de Rotas
+// --- Registro de Rotas (Prefixos) ---
 server.register(tenantRoutes, { prefix: '/api/tenants' });
 server.register(userRoutes, { prefix: '/api/users' });
 server.register(authRoutes, { prefix: '/api/auth' });
@@ -72,10 +73,11 @@ server.register(analyticsRoutes, { prefix: '/api/analytics' });
 server.register(adminRoutes, { prefix: '/api/admin' });
 server.register(publicApiRoutes, { prefix: '/api/public' });
 server.register(notificationRoutes, { prefix: '/api/notifications' });
-
-// --- NOVAS ROTAS ---
 server.register(chatRoutes, { prefix: '/api/chat' });
-server.register(callRoutes, { prefix: '/api/calls' }); // <--- Registro da Rota de Chamadas
+server.register(callRoutes, { prefix: '/api/calls' });
+
+// REGISTRO DA ROTA PABX (Correção do Erro 404)
+server.register(pabxRoutes, { prefix: '/api/pabx' });
 
 const start = async () => {
   try {
@@ -83,7 +85,7 @@ const start = async () => {
     
     await server.ready();
     
-    // Configuração de eventos Socket.IO
+    // Eventos do Socket.IO
     server.io.on("connection", (socket) => {
       console.log("Websocket connected:", socket.id);
       

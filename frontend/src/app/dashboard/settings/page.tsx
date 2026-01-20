@@ -1,10 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation'; // <--- 1. Importação para navegação
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Save, Loader2, Palette, Building2, MessageSquare, Clipboard, Check, Zap, Database, Download } from 'lucide-react';
+// 2. Adicionado ícone 'Phone' na lista
+import { Save, Loader2, Palette, Building2, MessageSquare, Clipboard, Check, Zap, Database, Download, Phone } from 'lucide-react';
 import api from '@/services/api';
 import styles from './page.module.css';
 
@@ -19,12 +21,13 @@ const settingsSchema = z.object({
   primary_color: z.string().regex(/^#[0-9A-F]{6}$/i, 'Cor inválida'),
   chatwoot_url: z.string().url('URL inválida').optional().or(z.literal('')),
   chatwoot_access_token: z.string().optional(),
-  round_robin_active: z.boolean().optional(), // Novo
+  round_robin_active: z.boolean().optional(),
 });
 
 type SettingsFormData = z.infer<typeof settingsSchema>;
 
 export default function SettingsPage() {
+  const router = useRouter(); // <--- Instância do Router
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState('');
@@ -42,7 +45,7 @@ export default function SettingsPage() {
   });
 
   const selectedColor = watch('primary_color');
-  const roundRobinActive = watch('round_robin_active'); // Para feedback visual
+  const roundRobinActive = watch('round_robin_active');
 
   useEffect(() => {
     async function loadSettings() {
@@ -140,7 +143,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* --- NOVO CARD: Automação & Dados --- */}
+        {/* --- Card: Automação & Dados --- */}
         <div className={styles.sectionCard} style={{ border: '1px solid #dbeafe', background: '#eff6ff' }}>
           <div className={styles.cardHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -193,9 +196,39 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* --- Card: Branding (Mantido, código resumido visualmente aqui) --- */}
+        {/* --- NOVO CARD: Telefonia & PABX (ADICIONADO) --- */}
+        <div className={styles.sectionCard} style={{ border: '1px solid #d1fae5', background: '#ecfdf5' }}>
+          <div className={styles.cardHeader}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Phone size={20} color="#059669" />
+              <h3 className={styles.cardTitle} style={{ color: '#065f46' }}>Telefonia & PABX</h3>
+            </div>
+            <p className={styles.cardDescription}>Gerencie ramais internos, troncos SIP e configurações de voz.</p>
+          </div>
+          
+          <div className={styles.cardBody}>
+            <div className={styles.formGroup}>
+                <label className={styles.label}>Central de Voz</label>
+                <div style={{ padding: '1rem', background: 'white', borderRadius: '8px', border: '1px solid #a7f3d0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                        <span style={{ fontWeight: 600, color: '#374151' }}>Gerenciar Ramais e Troncos</span>
+                        <p style={{ fontSize: '0.85rem', color: '#6b7280' }}>Configure a conexão com sua operadora VoIP e distribua ramais para a equipe.</p>
+                    </div>
+                    <button 
+                        type="button" 
+                        onClick={() => router.push('/dashboard/settings/pabx')} // Navegação para a página de PABX
+                        className={styles.saveButton} 
+                        style={{ background: '#10b981', color: 'white', border: 'none', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+                    >
+                        <Phone size={16} /> Configurar PABX
+                    </button>
+                </div>
+            </div>
+          </div>
+        </div>
+
+        {/* --- Card: Branding --- */}
         <div className={styles.sectionCard}>
-            {/* ... Conteúdo de Branding ... */}
             <div className={styles.cardHeader}>
                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <Palette size={20} color="#6b7280" />
@@ -217,7 +250,7 @@ export default function SettingsPage() {
             </div>
         </div>
 
-        {/* --- Card: Chatwoot (Mantido) --- */}
+        {/* --- Card: Chatwoot --- */}
         <div className={styles.sectionCard}>
             <div className={styles.cardHeader}>
                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>

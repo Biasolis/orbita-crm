@@ -132,11 +132,12 @@
 }
 .callBtn:hover { transform: scale(1.05); }
 
-.dialBtn { background-color: #22c55e; }
-.dialBtn:hover { background-color: #16a34a; }
+/* Classes explícitas para garantir cor */
+.dialBtn { background-color: #22c55e !important; }
+.dialBtn:hover { background-color: #16a34a !important; }
 
-.hangupBtn { background-color: #ef4444; }
-.hangupBtn:hover { background-color: #dc2626; }
+.hangupBtn { background-color: #ef4444 !important; }
+.hangupBtn:hover { background-color: #dc2626 !important; }
 
 /* --- HISTÓRICO --- */
 .infoPanel {
