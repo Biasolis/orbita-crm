@@ -1,6 +1,6 @@
-# CRM SaaS B2B — Zaya CRM
+# OrbitaCRM
 
-Sistema de CRM Multi-tenant desenvolvido como SaaS. Permite que empresas gerenciem Leads, Contatos, Funis de Venda, Tarefas e Times em uma interface moderna e responsiva.
+Sistema de CRM Multi-tenant desenvolvido como SaaS B2B. Permite que empresas gerenciem Leads, Contatos, Funis de Venda, Tarefas e Times em uma interface moderna e responsiva.
 
 Licença: **AGPL-3.0**
 
@@ -63,8 +63,8 @@ Licença: **AGPL-3.0**
 ### 1. Clonar o repositório
 
 ```bash
-git clone https://git.ledcloud.com.br/LED_Cloud/crm-saas.git
-cd crm-saas
+git clone https://git.ledcloud.com.br/LED_Cloud/orbita-crm.git
+cd orbita-crm
 ```
 
 ### 2. Configurar variáveis de ambiente
@@ -114,8 +114,8 @@ Serviços disponíveis:
 ### 1. Clonar e configurar
 
 ```bash
-git clone https://git.ledcloud.com.br/LED_Cloud/crm-saas.git
-cd crm-saas
+git clone https://git.ledcloud.com.br/LED_Cloud/orbita-crm.git
+cd orbita-crm
 ```
 
 Crie `.env` com valores de produção:
@@ -182,7 +182,7 @@ Após criar o usuário, execute no banco:
 
 ```bash
 # Usando Docker
-docker exec -it crm-saas-db-1 psql -U postgres -d crm_db -c \
+docker exec -it orbita-crm-db-1 psql -U postgres -d crm_db -c \
   "UPDATE users SET is_super_admin = true WHERE email = 'seu@email.com' RETURNING id, name, email, role, is_super_admin;"
 ```
 
@@ -209,7 +209,7 @@ npx prisma studio
 
 ```bash
 # Dentro do container
-docker exec -it crm-saas-db-1 psql -U postgres -d crm_db \
+docker exec -it orbita-crm-db-1 psql -U postgres -d crm_db \
   -f /docker-entrypoint-initdb.d/001_initial.sql
 
 # Ou localmente (requer backend/.env configurado)
