@@ -17,6 +17,6 @@ jobs:
 
       - name: Push mirror to GitHub
         run: |
-          git remote add github "https://x-access-token:${{ secrets.GITHUB_MIRROR_TOKEN }}@github.com/Biasolis/orbita-crm.git"
+          git remote add github "https://x-access-token:${{ secrets.GH_MIRROR_TOKEN }}@github.com/Biasolis/orbita-crm.git"
           git push github --all --force
           git push github --tags --force
