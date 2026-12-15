@@ -272,6 +272,14 @@ npx prisma generate   # regenera o client
 
 ---
 
+## Apoie o projeto
+
+Se o OrbitaCRM foi útil para você, considere um café:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-biasolileonardo-orange?logo=buy-me-a-coffee)](https://buymeacoffee.com/biasolileonardo)
+
+---
+
 ## Licença
 
 [AGPL-3.0](LICENSE) — Código aberto, distribuição livre com atribuição e compartilhamento nas mesmas condições.
