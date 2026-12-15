@@ -1,285 +1,174 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
-import { db } from '../db/client';
+import { prisma } from '../db/client';
 import { authenticate } from '../middleware/auth';
 
 export async function userRoutes(app: FastifyInstance) {
-  
-  // ==========================================================
-  // ROTA PÚBLICA: Cadastro Inicial / Sign Up (SaaS)
-  // ==========================================================
+
+  // ── Rota pública: criação de usuário (sign-up / provisionamento) ──────────────
   app.post('/', async (request, reply) => {
-    const createUserBody = z.object({
+    const data = z.object({
       tenant_id: z.string().uuid(),
       name: z.string().min(2),
       email: z.string().email(),
       password: z.string().min(6),
-      role: z.enum(['owner', 'admin', 'agent', 'user']).default('user'),
-      chatwoot_user_id: z.number().optional() 
-    });
-
-    const data = createUserBody.parse(request.body);
+      role: z.enum(['owner', 'admin', 'supervisor', 'agent', 'user']).default('user'),
+      chatwoot_user_id: z.number().optional(),
+    }).parse(request.body);
 
     try {
-      const checkUser = await db.query('SELECT id FROM users WHERE email = $1', [data.email]);
-      
-      if (checkUser.rowCount && checkUser.rowCount > 0) {
-        return reply.status(409).send({ error: 'User with this email already exists' });
-      }
+      const existing = await prisma.users.findUnique({ where: { email: data.email } });
+      if (existing) return reply.status(409).send({ error: 'User with this email already exists' });
 
-      const salt = await bcrypt.genSalt(10);
-      const passwordHash = await bcrypt.hash(data.password, salt);
-
-      const result = await db.query(`
-        INSERT INTO users (
-          tenant_id, name, email, password_hash, role, chatwoot_user_id
-        ) VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, name, email, role, created_at;
-      `, [data.tenant_id, data.name, data.email, passwordHash, data.role, data.chatwoot_user_id || null]);
-
-      return reply.status(201).send({
-        message: 'User created successfully',
-        user: result.rows[0]
+      const hash = await bcrypt.hash(data.password, 10);
+      const user = await prisma.users.create({
+        data: { tenant_id: data.tenant_id, name: data.name, email: data.email, password_hash: hash, role: data.role, chatwoot_user_id: data.chatwoot_user_id ?? null },
+        select: { id: true, name: true, email: true, role: true, created_at: true },
       });
-
+      return reply.status(201).send({ message: 'User created successfully', user });
     } catch (error: any) {
       console.error(error);
-      if (error.code === '23503') { 
-         return reply.status(400).send({ error: 'Invalid tenant_id. Company does not exist.' });
-      }
+      if (error.code === 'P2003') return reply.status(400).send({ error: 'Invalid tenant_id.' });
       return reply.status(500).send({ error: 'Internal Server Error' });
     }
   });
 
-  // ==========================================================
-  // ROTAS PROTEGIDAS
-  // ==========================================================
-  app.register(async (protectedRoutes) => {
-    protectedRoutes.addHook('onRequest', authenticate);
+  // ── Rotas protegidas ──────────────────────────────────────────────────────────
+  app.register(async (p) => {
+    p.addHook('onRequest', authenticate);
 
-    // --- MEU PERFIL (Self-Service) ---
-    
-    // GET /api/users/me -> Dados do usuário logado
-    protectedRoutes.get('/me', async (request, reply) => {
-        const { userId } = request.user!;
-        try {
-            const result = await db.query(`
-                SELECT id, name, email, role, created_at, last_lead_assigned_at 
-                FROM users WHERE id = $1
-            `, [userId]);
-            
-            if (result.rowCount === 0) return reply.status(404).send({ error: 'User not found' });
-            return result.rows[0];
-        } catch (error) {
-            return reply.status(500).send({ error: 'Failed to fetch profile' });
-        }
+    p.get('/me', async (request, reply) => {
+      const { userId } = request.user!;
+      const user = await prisma.users.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, email: true, role: true, created_at: true, last_lead_assigned_at: true },
+      });
+      if (!user) return reply.status(404).send({ error: 'User not found' });
+      return user;
     });
 
-    // PUT /api/users/me -> Atualizar próprios dados
-    protectedRoutes.put('/me', async (request, reply) => {
-        const { userId } = request.user!;
-        const schema = z.object({
-            name: z.string().min(2).optional(),
-            email: z.string().email().optional(),
-            password: z.string().min(6).optional(),
-            current_password: z.string().optional() // Exigido se mudar senha
-        });
+    p.put('/me', async (request, reply) => {
+      const { userId } = request.user!;
+      const data = z.object({
+        name: z.string().min(2).optional(),
+        email: z.string().email().optional(),
+        password: z.string().min(6).optional(),
+        current_password: z.string().optional(),
+      }).parse(request.body);
 
-        const data = schema.parse(request.body);
-
-        try {
-            // Se for alterar senha, precisa verificar a atual
-            if (data.password) {
-                if (!data.current_password) {
-                    return reply.status(400).send({ error: 'Senha atual é obrigatória para definir uma nova.' });
-                }
-                const userRes = await db.query('SELECT password_hash FROM users WHERE id = $1', [userId]);
-                const valid = await bcrypt.compare(data.current_password, userRes.rows[0].password_hash);
-                if (!valid) {
-                    return reply.status(403).send({ error: 'Senha atual incorreta.' });
-                }
-            }
-
-            const fields: string[] = [];
-            const values: any[] = [];
-            let idx = 1;
-
-            if (data.name) { fields.push(`name = $${idx++}`); values.push(data.name); }
-            if (data.email) { fields.push(`email = $${idx++}`); values.push(data.email); }
-            if (data.password) {
-                const salt = await bcrypt.genSalt(10);
-                const hash = await bcrypt.hash(data.password, salt);
-                fields.push(`password_hash = $${idx++}`);
-                values.push(hash);
-            }
-
-            if (fields.length === 0) return reply.send({ message: 'No changes' });
-
-            values.push(userId);
-            const query = `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx} RETURNING id, name, email`;
-            
-            const result = await db.query(query, values);
-            return result.rows[0];
-
-        } catch (error: any) {
-            // Erro de unique constraint (email duplicado)
-            if (error.code === '23505') return reply.status(409).send({ error: 'Email já está em uso.' });
-            return reply.status(500).send({ error: 'Failed to update profile' });
-        }
-    });
-
-    // --- GESTÃO DE EQUIPE (Admin/Owner) ---
-
-    // GET /api/users
-    protectedRoutes.get('/', async (request, reply) => {
-      const tenantId = request.user?.tenantId;
       try {
-          const result = await db.query(`
-              SELECT id, name, email, role, created_at 
-              FROM users 
-              WHERE tenant_id = $1
-              ORDER BY name ASC
-          `, [tenantId]);
-          return result.rows;
-      } catch (error) {
-          return reply.status(500).send({ error: 'Failed to fetch users' });
+        if (data.password) {
+          if (!data.current_password) return reply.status(400).send({ error: 'Senha atual é obrigatória.' });
+          const user = await prisma.users.findUnique({ where: { id: userId }, select: { password_hash: true } });
+          const valid = await bcrypt.compare(data.current_password, user!.password_hash);
+          if (!valid) return reply.status(403).send({ error: 'Senha atual incorreta.' });
+        }
+
+        const updateData: any = {};
+        if (data.name) updateData.name = data.name;
+        if (data.email) updateData.email = data.email;
+        if (data.password) updateData.password_hash = await bcrypt.hash(data.password, 10);
+
+        if (!Object.keys(updateData).length) return reply.send({ message: 'No changes' });
+
+        const updated = await prisma.users.update({ where: { id: userId }, data: updateData, select: { id: true, name: true, email: true } });
+        return updated;
+      } catch (error: any) {
+        if (error.code === 'P2002') return reply.status(409).send({ error: 'Email já está em uso.' });
+        return reply.status(500).send({ error: 'Failed to update profile' });
       }
     });
 
-    // POST /api/users/invite
-    protectedRoutes.post('/invite', async (request, reply) => {
-      if (request.user?.role !== 'owner' && request.user?.role !== 'admin') {
-        return reply.status(403).send({ error: 'Permission denied.' });
-      }
+    p.get('/', async (request, reply) => {
+      const tenantId = request.user?.tenantId;
+      const users = await prisma.users.findMany({
+        where: { tenant_id: tenantId },
+        select: { id: true, name: true, email: true, role: true, created_at: true },
+        orderBy: { name: 'asc' },
+      });
+      return users;
+    });
 
-      const inviteSchema = z.object({
+    p.post('/invite', async (request, reply) => {
+      if (!['owner', 'admin'].includes(request.user?.role!)) return reply.status(403).send({ error: 'Permission denied.' });
+
+      const data = z.object({
         name: z.string().min(2),
         email: z.string().email(),
         password: z.string().min(6),
-        role: z.enum(['admin', 'agent']).default('agent')
-      });
+        role: z.enum(['admin', 'supervisor', 'agent']).default('agent'),
+      }).parse(request.body);
 
-      const data = inviteSchema.parse(request.body);
-      const tenantId = request.user?.tenantId;
+      const tenantId = request.user?.tenantId!;
 
       try {
-        const client = await db.getClient();
-
-        // Verifica Limite do Plano
-        const limitCheck = await client.query(`
-            SELECT 
-                p.max_users,
-                (SELECT COUNT(*) FROM users WHERE tenant_id = $1) as current_count
-            FROM tenants t
-            LEFT JOIN plans p ON t.plan_id = p.id
-            WHERE t.id = $1
-        `, [tenantId]);
-
-        if (limitCheck.rows.length > 0 && limitCheck.rows[0].max_users !== null) {
-            const { max_users, current_count } = limitCheck.rows[0];
-            if (Number(current_count) >= Number(max_users)) {
-                client.release();
-                return reply.status(403).send({ error: `Limite de usuários atingido.` });
-            }
+        // Check plan user limit
+        const tenant = await prisma.tenants.findUnique({ where: { id: tenantId }, include: { plans: { select: { max_users: true } } } });
+        if (tenant?.plans?.max_users) {
+          const count = await prisma.users.count({ where: { tenant_id: tenantId } });
+          if (count >= tenant.plans.max_users) return reply.status(403).send({ error: 'Limite de usuários atingido.' });
         }
 
-        const checkUser = await client.query('SELECT id FROM users WHERE email = $1', [data.email]);
-        if (checkUser.rowCount && checkUser.rowCount > 0) {
-            client.release();
-            return reply.status(409).send({ error: 'Email already used.' });
-        }
+        const existing = await prisma.users.findUnique({ where: { email: data.email } });
+        if (existing) return reply.status(409).send({ error: 'Email already used.' });
 
-        const salt = await bcrypt.genSalt(10);
-        const hash = await bcrypt.hash(data.password, salt);
-
-        const result = await client.query(`
-          INSERT INTO users (tenant_id, name, email, password_hash, role)
-          VALUES ($1, $2, $3, $4, $5)
-          RETURNING id, name, email, role, created_at
-        `, [tenantId, data.name, data.email, hash, data.role]);
-
-        client.release();
-        return reply.status(201).send(result.rows[0]);
-
-      } catch (error) {
+        const hash = await bcrypt.hash(data.password, 10);
+        const user = await prisma.users.create({
+          data: { tenant_id: tenantId, name: data.name, email: data.email, password_hash: hash, role: data.role },
+          select: { id: true, name: true, email: true, role: true, created_at: true },
+        });
+        return reply.status(201).send(user);
+      } catch {
         return reply.status(500).send({ error: 'Failed to add member' });
       }
     });
 
-    // PUT /api/users/:id (Admin editando outro usuário)
-    protectedRoutes.put('/:id', async (request, reply) => {
-        if (request.user?.role !== 'owner' && request.user?.role !== 'admin') {
-            return reply.status(403).send({ error: 'Permission denied' });
-        }
-
-        const paramsSchema = z.object({ id: z.string().uuid() });
-        const updateSchema = z.object({
-            name: z.string().min(2).optional(),
-            email: z.string().email().optional(),
-            role: z.enum(['admin', 'agent']).optional(),
-            password: z.string().min(6).optional()
-        });
-
-        const { id } = paramsSchema.parse(request.params);
-        const data = updateSchema.parse(request.body);
-        const tenantId = request.user?.tenantId;
-
-        try {
-            const fields: string[] = [];
-            const values: any[] = [];
-            let idx = 1;
-
-            if (data.name) { fields.push(`name = $${idx++}`); values.push(data.name); }
-            if (data.email) { fields.push(`email = $${idx++}`); values.push(data.email); }
-            if (data.role) { fields.push(`role = $${idx++}`); values.push(data.role); }
-            
-            if (data.password) {
-                const salt = await bcrypt.genSalt(10);
-                const hash = await bcrypt.hash(data.password, salt);
-                fields.push(`password_hash = $${idx++}`); 
-                values.push(hash);
-            }
-
-            if (fields.length === 0) return reply.send({ message: 'No changes' });
-
-            values.push(id, tenantId);
-            const query = `
-                UPDATE users SET ${fields.join(', ')} 
-                WHERE id = $${idx++} AND tenant_id = $${idx++}
-                RETURNING id, name, email, role
-            `;
-
-            const result = await db.query(query, values);
-
-            if (result.rowCount === 0) return reply.status(404).send({ error: 'User not found' });
-            return result.rows[0];
-
-        } catch (error) {
-            console.error(error);
-            return reply.status(500).send({ error: 'Failed to update user' });
-        }
-    });
-
-    // DELETE /api/users/:id
-    protectedRoutes.delete('/:id', async (request, reply) => {
-      if (request.user?.role !== 'owner' && request.user?.role !== 'admin') {
-        return reply.status(403).send({ error: 'Permission denied' });
-      }
+    p.put('/:id', async (request, reply) => {
+      if (!['owner', 'admin'].includes(request.user?.role!)) return reply.status(403).send({ error: 'Permission denied' });
 
       const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-      
-      if (id === request.user?.userId) {
-        return reply.status(400).send({ error: 'Cannot delete yourself' });
-      }
+      const data = z.object({
+        name: z.string().min(2).optional(),
+        email: z.string().email().optional(),
+        role: z.enum(['admin', 'supervisor', 'agent']).optional(),
+        password: z.string().min(6).optional(),
+      }).parse(request.body);
 
       const tenantId = request.user?.tenantId;
 
       try {
-        const result = await db.query(`DELETE FROM users WHERE id = $1 AND tenant_id = $2 RETURNING id`, [id, tenantId]);
-        if (result.rowCount === 0) return reply.status(404).send({ error: 'User not found' });
+        const updateData: any = {};
+        if (data.name) updateData.name = data.name;
+        if (data.email) updateData.email = data.email;
+        if (data.role) updateData.role = data.role;
+        if (data.password) updateData.password_hash = await bcrypt.hash(data.password, 10);
+
+        if (!Object.keys(updateData).length) return reply.send({ message: 'No changes' });
+
+        const updated = await prisma.users.updateMany({
+          where: { id, tenant_id: tenantId },
+          data: updateData,
+        });
+        if (updated.count === 0) return reply.status(404).send({ error: 'User not found' });
+        return prisma.users.findUnique({ where: { id }, select: { id: true, name: true, email: true, role: true } });
+      } catch {
+        return reply.status(500).send({ error: 'Failed to update user' });
+      }
+    });
+
+    p.delete('/:id', async (request, reply) => {
+      if (!['owner', 'admin'].includes(request.user?.role!)) return reply.status(403).send({ error: 'Permission denied' });
+
+      const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+      if (id === request.user?.userId) return reply.status(400).send({ error: 'Cannot delete yourself' });
+
+      const tenantId = request.user?.tenantId;
+      try {
+        const result = await prisma.users.deleteMany({ where: { id, tenant_id: tenantId } });
+        if (result.count === 0) return reply.status(404).send({ error: 'User not found' });
         return { message: 'User removed successfully' };
-      } catch (error) {
+      } catch {
         return reply.status(500).send({ error: 'Failed to remove user' });
       }
     });

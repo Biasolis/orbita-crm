@@ -1,150 +1,191 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db/client';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../db/client';
 import { authenticate } from '../middleware/auth';
 
 export async function pipelineRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate);
 
-  // --- GET /api/pipelines (Listar - Permitido para todos) ---
   app.get('/', async (request, reply) => {
-    const tenantId = request.user?.tenantId;
+    const tenantId = request.user?.tenantId!;
+    const userId = request.user?.userId!;
+    const role = request.user?.role!;
+    const { team_id, owner_id } = request.query as { team_id?: string; owner_id?: string };
 
     try {
-      const pipelinesResult = await db.query(
-        'SELECT * FROM pipelines WHERE tenant_id = $1 ORDER BY created_at ASC',
-        [tenantId]
-      );
+      let pipelines: any[];
 
-      if (pipelinesResult.rowCount === 0) {
-        return []; 
+      if (['owner', 'admin'].includes(role)) {
+        const where: any = { tenant_id: tenantId };
+        if (team_id) where.team_id = team_id;
+        if (owner_id) where.owner_id = owner_id;
+
+        pipelines = await prisma.pipelines.findMany({
+          where,
+          include: {
+            users: { select: { name: true } },
+            teams: { select: { name: true } },
+            stages: { orderBy: { order: 'asc' } },
+          },
+          orderBy: { created_at: 'asc' },
+        });
+      } else {
+        // supervisor/agent: visibilidade restrita
+        pipelines = await prisma.$queryRaw(Prisma.sql`
+          SELECT p.*, u.name as owner_name, t.name as team_name
+          FROM pipelines p
+          LEFT JOIN users u ON u.id = p.owner_id
+          LEFT JOIN teams t ON t.id = p.team_id
+          WHERE p.tenant_id = ${Prisma.raw(`'${tenantId}'`)}
+          AND (
+            p.visibility = 'all'
+            OR p.owner_id = ${Prisma.raw(`'${userId}'`)}
+            OR p.team_id IN (SELECT team_id FROM team_members WHERE user_id = ${Prisma.raw(`'${userId}'`)})
+          )
+          ORDER BY p.created_at ASC
+        `);
+
+        for (const pipe of pipelines as any[]) {
+          pipe.stages = await prisma.stages.findMany({ where: { pipeline_id: pipe.id }, orderBy: { order: 'asc' } });
+        }
+        return pipelines;
       }
 
-      const pipelines = pipelinesResult.rows;
-      for (const pipe of pipelines) {
-        const stagesRes = await db.query(
-          'SELECT * FROM stages WHERE pipeline_id = $1 ORDER BY "order" ASC',
-          [pipe.id]
-        );
-        pipe.stages = stagesRes.rows;
-      }
-      return pipelines;
-
+      return pipelines.map(p => ({
+        ...p,
+        owner_name: p.users?.name ?? null,
+        team_name: p.teams?.name ?? null,
+      }));
     } catch (error) {
       console.error(error);
       return reply.status(500).send({ error: 'Failed to fetch pipelines' });
     }
   });
 
-  // --- PUT /api/pipelines/stages (Atualizar Ordem/Nome - Bloqueado para Agent) ---
-  app.put('/stages', async (request, reply) => {
-    if (request.user?.role === 'agent') {
-        return reply.status(403).send({ error: 'Vendedores não podem alterar a estrutura do funil.' });
-    }
+  app.post('/', async (request, reply) => {
+    const role = request.user?.role!;
+    if (!['owner', 'admin'].includes(role)) return reply.status(403).send({ error: 'Permissão negada.' });
 
-    const updateStagesSchema = z.object({
-      stages: z.array(z.object({
-        id: z.string().uuid(),
-        name: z.string().min(1),
-        order: z.number()
-      }))
+    const schema = z.object({
+      name: z.string().min(1),
+      visibility: z.enum(['all', 'team', 'private']).default('all'),
+      team_id: z.string().uuid().nullable().optional(),
+      owner_id: z.string().uuid().nullable().optional(),
     });
 
-    const { stages } = updateStagesSchema.parse(request.body);
-    const tenantId = request.user?.tenantId;
+    const data = schema.parse(request.body);
+    const tenantId = request.user?.tenantId!;
 
-    const client = await db.getClient();
-    try {
-      await client.query('BEGIN');
-
-      for (const stage of stages) {
-        await client.query(`
-          UPDATE stages s
-          SET name = $1, "order" = $2
-          FROM pipelines p
-          WHERE s.pipeline_id = p.id 
-          AND s.id = $3 
-          AND p.tenant_id = $4
-        `, [stage.name, stage.order, stage.id, tenantId]);
-      }
-
-      await client.query('COMMIT');
-      return { message: 'Stages updated' };
-
-    } catch (error) {
-      await client.query('ROLLBACK');
-      console.error(error);
-      return reply.status(500).send({ error: 'Failed to update stages' });
-    } finally {
-      client.release();
-    }
-  });
-  
-  // --- POST /api/pipelines/:id/stages (Adicionar Etapa - Bloqueado para Agent) ---
-  app.post('/:id/stages', async (request, reply) => {
-    if (request.user?.role === 'agent') {
-        return reply.status(403).send({ error: 'Permissão negada.' });
-    }
-
-    const paramsSchema = z.object({ id: z.string().uuid() });
-    const bodySchema = z.object({ name: z.string().min(1) });
-    
-    const { id } = paramsSchema.parse(request.params);
-    const { name } = bodySchema.parse(request.body);
-    const tenantId = request.user?.tenantId;
-
-    try {
-       const pipeCheck = await db.query('SELECT id FROM pipelines WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
-       if(pipeCheck.rowCount === 0) return reply.status(404).send({error: 'Pipeline not found'});
-
-       const maxOrderRes = await db.query('SELECT MAX("order") as max FROM stages WHERE pipeline_id = $1', [id]);
-       const nextOrder = (maxOrderRes.rows[0].max || 0) + 1;
-
-       const res = await db.query(`
-         INSERT INTO stages (pipeline_id, name, "order")
-         VALUES ($1, $2, $3)
-         RETURNING *
-       `, [id, name, nextOrder]);
-
-       return res.rows[0];
-    } catch(err) {
-      return reply.status(500).send(err);
-    }
+    const pipeline = await prisma.pipelines.create({
+      data: {
+        name: data.name,
+        visibility: data.visibility,
+        team_id: data.team_id ?? null,
+        owner_id: data.owner_id ?? null,
+        tenant_id: tenantId,
+      },
+    });
+    return pipeline;
   });
 
-  // --- DELETE /api/pipelines/stages/:id (Excluir Etapa - Bloqueado para Agent) ---
-  app.delete('/stages/:id', async (request, reply) => {
-    if (request.user?.role === 'agent') {
-        return reply.status(403).send({ error: 'Permissão negada.' });
-    }
+  app.put('/:id', async (request, reply) => {
+    const role = request.user?.role!;
+    if (!['owner', 'admin'].includes(role)) return reply.status(403).send({ error: 'Permissão negada.' });
 
-    const paramsSchema = z.object({ id: z.string().uuid() });
-    const { id } = paramsSchema.parse(request.params);
-    const tenantId = request.user?.tenantId;
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const schema = z.object({
+      name: z.string().min(1).optional(),
+      visibility: z.enum(['all', 'team', 'private']).optional(),
+      team_id: z.string().uuid().nullable().optional(),
+      owner_id: z.string().uuid().nullable().optional(),
+    });
+
+    const data = schema.parse(request.body);
+    const tenantId = request.user?.tenantId!;
+
+    const existing = await prisma.pipelines.findFirst({ where: { id, tenant_id: tenantId } });
+    if (!existing) return reply.status(404).send({ error: 'Pipeline not found' });
+
+    const pipeline = await prisma.pipelines.update({ where: { id }, data });
+    return pipeline;
+  });
+
+  app.delete('/:id', async (request, reply) => {
+    const role = request.user?.role!;
+    if (!['owner', 'admin'].includes(role)) return reply.status(403).send({ error: 'Permissão negada.' });
+
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const tenantId = request.user?.tenantId!;
+
+    const existing = await prisma.pipelines.findFirst({ where: { id, tenant_id: tenantId } });
+    if (!existing) return reply.status(404).send({ error: 'Pipeline not found' });
 
     try {
-      const check = await db.query(`
-        SELECT s.id 
-        FROM stages s
-        JOIN pipelines p ON s.pipeline_id = p.id
-        WHERE s.id = $1 AND p.tenant_id = $2
-      `, [id, tenantId]);
-
-      if (check.rowCount === 0) {
-        return reply.status(404).send({ error: 'Stage not found or permission denied' });
-      }
-
-      await db.query('DELETE FROM stages WHERE id = $1', [id]);
-
-      return { message: 'Stage deleted' };
-
+      await prisma.pipelines.delete({ where: { id } });
+      return { message: 'Pipeline deleted' };
     } catch (error: any) {
-      if (error.code === '23503') {
-        return reply.status(400).send({ 
-          error: 'Cannot delete stage containing deals. Move or delete them first.' 
-        });
-      }
-      console.error(error);
+      if (error.code === 'P2003') return reply.status(400).send({ error: 'Cannot delete pipeline containing deals.' });
+      return reply.status(500).send({ error: 'Failed to delete pipeline' });
+    }
+  });
+
+  app.put('/stages', async (request, reply) => {
+    if (request.user?.role === 'agent') return reply.status(403).send({ error: 'Permissão negada.' });
+
+    const { stages } = z.object({
+      stages: z.array(z.object({ id: z.string().uuid(), name: z.string().min(1), order: z.number() })),
+    }).parse(request.body);
+
+    const tenantId = request.user?.tenantId!;
+
+    try {
+      await prisma.$transaction(
+        stages.map(s =>
+          prisma.$executeRaw(Prisma.sql`
+            UPDATE stages SET name = ${s.name}, "order" = ${s.order}
+            FROM pipelines p
+            WHERE stages.pipeline_id = p.id AND stages.id = ${Prisma.raw(`'${s.id}'`)} AND p.tenant_id = ${Prisma.raw(`'${tenantId}'`)}
+          `)
+        )
+      );
+      return { message: 'Stages updated' };
+    } catch {
+      return reply.status(500).send({ error: 'Failed to update stages' });
+    }
+  });
+
+  app.post('/:id/stages', async (request, reply) => {
+    if (request.user?.role === 'agent') return reply.status(403).send({ error: 'Permissão negada.' });
+
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { name } = z.object({ name: z.string().min(1) }).parse(request.body);
+    const tenantId = request.user?.tenantId!;
+
+    const pipeline = await prisma.pipelines.findFirst({ where: { id, tenant_id: tenantId } });
+    if (!pipeline) return reply.status(404).send({ error: 'Pipeline not found' });
+
+    const max = await prisma.stages.aggregate({ where: { pipeline_id: id }, _max: { order: true } });
+    const nextOrder = (max._max.order ?? 0) + 1;
+
+    const stage = await prisma.stages.create({ data: { pipeline_id: id, name, order: nextOrder } });
+    return stage;
+  });
+
+  app.delete('/stages/:id', async (request, reply) => {
+    if (request.user?.role === 'agent') return reply.status(403).send({ error: 'Permissão negada.' });
+
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const tenantId = request.user?.tenantId!;
+
+    const stage = await prisma.stages.findFirst({ where: { id, pipelines: { tenant_id: tenantId } } });
+    if (!stage) return reply.status(404).send({ error: 'Stage not found or permission denied' });
+
+    try {
+      await prisma.stages.delete({ where: { id } });
+      return { message: 'Stage deleted' };
+    } catch (error: any) {
+      if (error.code === 'P2003') return reply.status(400).send({ error: 'Cannot delete stage containing deals.' });
       return reply.status(500).send({ error: 'Failed to delete stage' });
     }
   });

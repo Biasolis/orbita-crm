@@ -1,0 +1,558 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model admin_tenant_access {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  user_id    String?   @db.Uuid
+  tenant_id  String?   @db.Uuid
+  granted_at DateTime? @default(now()) @db.Timestamp(6)
+  tenants    tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([user_id, tenant_id])
+  @@index([user_id], map: "idx_admin_tenant_access")
+}
+
+model call_logs {
+  id            String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id     String?   @db.Uuid
+  user_id       String?   @db.Uuid
+  contact_id    String?   @db.Uuid
+  direction     String    @db.VarChar(10)
+  status        String    @db.VarChar(20)
+  duration      Int?      @default(0)
+  recording_url String?
+  started_at    DateTime? @default(now()) @db.Timestamp(6)
+  ended_at      DateTime? @db.Timestamp(6)
+  phone_number  String?   @db.VarChar(50)
+  contacts      contacts? @relation(fields: [contact_id], references: [id], onUpdate: NoAction)
+  tenants       tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users         users?    @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([started_at(sort: Desc)], map: "idx_call_logs_started_at")
+  @@index([tenant_id], map: "idx_call_logs_tenant")
+}
+
+model chat_groups {
+  id            String          @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id     String?         @db.Uuid
+  name          String?         @db.VarChar(255)
+  is_private    Boolean?        @default(true)
+  created_by    String?         @db.Uuid
+  created_at    DateTime?       @default(now()) @db.Timestamp(6)
+  users         users?          @relation(fields: [created_by], references: [id], onUpdate: NoAction)
+  tenants       tenants?        @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chat_members  chat_members[]
+  chat_messages chat_messages[]
+}
+
+model chat_members {
+  id          String       @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  group_id    String?      @db.Uuid
+  user_id     String?      @db.Uuid
+  joined_at   DateTime?    @default(now()) @db.Timestamp(6)
+  chat_groups chat_groups? @relation(fields: [group_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users       users?       @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([group_id, user_id])
+}
+
+model chat_messages {
+  id           String       @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  group_id     String?      @db.Uuid
+  sender_id    String?      @db.Uuid
+  content      String
+  message_type String?      @default("text") @db.VarChar(20)
+  file_url     String?
+  is_read      Boolean?     @default(false)
+  created_at   DateTime?    @default(now()) @db.Timestamp(6)
+  chat_groups  chat_groups? @relation(fields: [group_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users        users?       @relation(fields: [sender_id], references: [id], onUpdate: NoAction)
+
+  @@index([group_id, created_at], map: "idx_chat_messages_group")
+}
+
+model companies {
+  id         String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id  String?    @db.Uuid
+  name       String     @db.VarChar(255)
+  document   String?    @db.VarChar(50)
+  website    String?    @db.VarChar(255)
+  phone      String?    @db.VarChar(50)
+  industry   String?    @db.VarChar(100)
+  created_at DateTime?  @default(now()) @db.Timestamp(6)
+  user_id    String?    @db.Uuid
+  tenants    tenants?   @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users?     @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  contacts   contacts[]
+
+  @@index([tenant_id], map: "idx_companies_tenant")
+}
+
+model contacts {
+  id                String      @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id         String?     @db.Uuid
+  user_id           String?     @db.Uuid
+  company_id        String?     @db.Uuid
+  name              String      @db.VarChar(255)
+  email             String?     @db.VarChar(255)
+  phone             String?     @db.VarChar(50)
+  mobile            String?     @db.VarChar(50)
+  role              String?     @db.VarChar(100)
+  document_number   String?     @db.VarChar(50)
+  zip_code          String?     @db.VarChar(20)
+  address           String?
+  number            String?     @db.VarChar(20)
+  neighborhood      String?     @db.VarChar(100)
+  city              String?     @db.VarChar(100)
+  state             String?     @db.VarChar(50)
+  notes             String?
+  custom_attributes Json?       @default("{}")
+  created_at        DateTime?   @default(now()) @db.Timestamp(6)
+  call_logs         call_logs[]
+  companies         companies?  @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+  tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users             users?      @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  deals             deals[]
+  meetings          meetings[]
+  proposals         proposals[]
+  tasks             tasks[]
+
+  @@index([company_id], map: "idx_contacts_company")
+  @@index([email], map: "idx_contacts_email")
+  @@index([phone], map: "idx_contacts_phone")
+}
+
+model deal_comments {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  deal_id    String?   @db.Uuid
+  user_id    String?   @db.Uuid
+  content    String
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+  deals      deals?    @relation(fields: [deal_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users?    @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([deal_id], map: "idx_deal_comments_deal")
+}
+
+model deals {
+  id                  String          @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id           String?         @db.Uuid
+  user_id             String?         @db.Uuid
+  contact_id          String?         @db.Uuid
+  stage_id            String?         @db.Uuid
+  title               String          @db.VarChar(255)
+  value               Decimal?        @default(0.00) @db.Decimal(15, 2)
+  description         String?
+  expected_close_date DateTime?       @db.Date
+  created_at          DateTime?       @default(now()) @db.Timestamp(6)
+  updated_at          DateTime?       @default(now()) @db.Timestamp(6)
+  deal_comments       deal_comments[]
+  contacts            contacts?       @relation(fields: [contact_id], references: [id], onUpdate: NoAction)
+  stages              stages?         @relation(fields: [stage_id], references: [id], onUpdate: NoAction)
+  tenants             tenants?        @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users               users?          @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  meetings            meetings[]
+  proposals           proposals[]
+  tasks               tasks[]
+
+  @@index([stage_id], map: "idx_deals_stage")
+}
+
+model extensions {
+  id               String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id        String?   @db.Uuid
+  user_id          String?   @db.Uuid
+  extension_number String    @db.VarChar(10)
+  sip_password     String    @db.VarChar(100)
+  is_active        Boolean?  @default(true)
+  created_at       DateTime? @default(now()) @db.Timestamp(6)
+  tenants          tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users            users?    @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@unique([tenant_id, extension_number])
+  @@index([user_id], map: "idx_extensions_user")
+}
+
+model lead_logs {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  lead_id    String    @db.Uuid
+  user_id    String?   @db.Uuid
+  action     String    @db.VarChar(50)
+  details    Json?     @default("{}")
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+  leads      leads     @relation(fields: [lead_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users?    @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([lead_id], map: "idx_lead_logs_lead")
+}
+
+model leads {
+  id                String      @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id         String?     @db.Uuid
+  user_id           String?     @db.Uuid
+  name              String      @db.VarChar(255)
+  email             String?     @db.VarChar(255)
+  phone             String?     @db.VarChar(50)
+  company_name      String?     @db.VarChar(255)
+  status            String?     @default("new") @db.VarChar(50)
+  source            String?     @db.VarChar(100)
+  custom_attributes Json?       @default("{}")
+  created_at        DateTime?   @default(now()) @db.Timestamp(6)
+  mobile            String?     @db.VarChar(50)
+  position          String?     @db.VarChar(100)
+  address           String?
+  website           String?     @db.VarChar(255)
+  loss_reason       String?
+  captured_at       DateTime?   @db.Timestamp(6)
+  converted_at      DateTime?   @db.Timestamp(6)
+  lead_logs         lead_logs[]
+  tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users             users?      @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  tasks             tasks[]
+
+  @@index([email], map: "idx_leads_email")
+  @@index([tenant_id], map: "idx_leads_tenant")
+}
+
+model meetings {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id   String?   @db.Uuid
+  user_id     String?   @db.Uuid
+  contact_id  String?   @db.Uuid
+  deal_id     String?   @db.Uuid
+  title       String    @db.VarChar(255)
+  description String?
+  start_time  DateTime  @db.Timestamp(6)
+  end_time    DateTime  @db.Timestamp(6)
+  provider    String    @db.VarChar(50)
+  meeting_url String
+  status      String?   @default("scheduled") @db.VarChar(20)
+  created_at  DateTime? @default(now()) @db.Timestamp(6)
+  contacts    contacts? @relation(fields: [contact_id], references: [id], onUpdate: NoAction)
+  deals       deals?    @relation(fields: [deal_id], references: [id], onUpdate: NoAction)
+  tenants     tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users       users?    @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([start_time], map: "idx_meetings_start")
+}
+
+model notifications {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id  String?   @db.Uuid
+  user_id    String?   @db.Uuid
+  title      String    @db.VarChar(255)
+  message    String
+  link       String?   @db.VarChar(255)
+  is_read    Boolean?  @default(false)
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+  tenants    tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id, is_read], map: "idx_notifications_user_read")
+}
+
+model pipelines {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id  String?   @db.Uuid
+  name       String    @db.VarChar(255)
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+  team_id    String?   @db.Uuid
+  owner_id   String?   @db.Uuid
+  visibility String?   @default("all") @db.VarChar(20)
+  users      users?    @relation(fields: [owner_id], references: [id], onUpdate: NoAction)
+  teams      teams?    @relation(fields: [team_id], references: [id], onUpdate: NoAction)
+  tenants    tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  stages     stages[]
+
+  @@index([team_id], map: "idx_pipelines_team")
+}
+
+model plans {
+  id                     String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  name                   String    @db.VarChar(255)
+  description            String?
+  price                  Decimal   @default(0.00) @db.Decimal(10, 2)
+  max_users              Int?
+  max_leads              Int?
+  max_contacts           Int?
+  max_emails_month       Int?
+  whatsapp_quota_monthly Int?
+  features               Json?     @default("{}")
+  active                 Boolean?  @default(true)
+  created_at             DateTime? @default(now()) @db.Timestamp(6)
+  tenants                tenants[]
+}
+
+model products {
+  id             String           @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id      String?          @db.Uuid
+  name           String           @db.VarChar(255)
+  description    String?
+  price          Decimal          @default(0.00) @db.Decimal(10, 2)
+  active         Boolean?         @default(true)
+  created_at     DateTime?        @default(now()) @db.Timestamp(6)
+  sku            String?          @db.VarChar(50)
+  tenants        tenants?         @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  proposal_items proposal_items[]
+}
+
+model proposal_items {
+  id          String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  proposal_id String?    @db.Uuid
+  product_id  String?    @db.Uuid
+  description String     @db.VarChar(255)
+  quantity    Decimal?   @default(1) @db.Decimal(10, 2)
+  unit_price  Decimal?   @default(0.00) @db.Decimal(10, 2)
+  total_price Decimal?   @default(0.00) @db.Decimal(15, 2)
+  products    products?  @relation(fields: [product_id], references: [id], onUpdate: NoAction)
+  proposals   proposals? @relation(fields: [proposal_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model proposals {
+  id             String           @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id      String?          @db.Uuid
+  user_id        String?          @db.Uuid
+  deal_id        String?          @db.Uuid
+  contact_id     String?          @db.Uuid
+  title          String           @db.VarChar(255)
+  status         String?          @default("draft") @db.VarChar(20)
+  total_amount   Decimal?         @default(0.00) @db.Decimal(15, 2)
+  valid_until    DateTime?        @db.Date
+  notes          String?
+  created_at     DateTime?        @default(now()) @db.Timestamp(6)
+  updated_at     DateTime?        @default(now()) @db.Timestamp(6)
+  proposal_items proposal_items[]
+  contacts       contacts?        @relation(fields: [contact_id], references: [id], onUpdate: NoAction)
+  deals          deals?           @relation(fields: [deal_id], references: [id], onUpdate: NoAction)
+  tenants        tenants?         @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users          users?           @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([status], map: "idx_proposals_status")
+}
+
+model sip_extensions {
+  id           String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id    String?   @db.Uuid
+  user_id      String?   @db.Uuid
+  sip_user     String    @db.VarChar(100)
+  sip_password String    @db.VarChar(255)
+  sip_domain   String    @db.VarChar(255)
+  sip_proxy    String?   @db.VarChar(255)
+  active       Boolean?  @default(true)
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+  tenants      tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users        users?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "idx_sip_extensions_user")
+}
+
+model sip_trunks {
+  id            String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id     String?   @db.Uuid
+  name          String    @db.VarChar(100)
+  provider_host String    @db.VarChar(150)
+  username      String    @db.VarChar(100)
+  secret        String    @db.VarChar(150)
+  port          Int?      @default(5060)
+  is_active     Boolean?  @default(true)
+  created_at    DateTime? @default(now()) @db.Timestamp(6)
+  tenants       tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model stages {
+  id          String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  pipeline_id String?    @db.Uuid
+  name        String     @db.VarChar(255)
+  order       Int        @default(0)
+  created_at  DateTime?  @default(now()) @db.Timestamp(6)
+  deals       deals[]
+  pipelines   pipelines? @relation(fields: [pipeline_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model tasks {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id   String?   @db.Uuid
+  user_id     String?   @db.Uuid
+  contact_id  String?   @db.Uuid
+  deal_id     String?   @db.Uuid
+  title       String    @db.VarChar(255)
+  description String?
+  due_date    DateTime? @db.Timestamp(6)
+  status      String?   @default("pending") @db.VarChar(20)
+  priority    String?   @default("medium") @db.VarChar(20)
+  created_at  DateTime? @default(now()) @db.Timestamp(6)
+  lead_id     String?   @db.Uuid
+  contacts    contacts? @relation(fields: [contact_id], references: [id], onUpdate: NoAction)
+  deals       deals?    @relation(fields: [deal_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  leads       leads?    @relation(fields: [lead_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tenants     tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users       users?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([lead_id], map: "idx_tasks_lead")
+  @@index([tenant_id], map: "idx_tasks_tenant")
+  @@index([user_id, due_date], map: "idx_tasks_user_date")
+}
+
+model team_members {
+  id       String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  team_id  String?   @db.Uuid
+  user_id  String?   @db.Uuid
+  added_at DateTime? @default(now()) @db.Timestamp(6)
+  teams    teams?    @relation(fields: [team_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users    users?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([team_id, user_id])
+  @@index([team_id], map: "idx_team_members_team")
+  @@index([user_id], map: "idx_team_members_user")
+}
+
+model teams {
+  id           String         @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id    String?        @db.Uuid
+  name         String         @db.VarChar(255)
+  description  String?
+  created_by   String?        @db.Uuid
+  created_at   DateTime?      @default(now()) @db.Timestamp(6)
+  updated_at   DateTime?      @default(now()) @db.Timestamp(6)
+  pipelines    pipelines[]
+  team_members team_members[]
+  users        users?         @relation(fields: [created_by], references: [id], onUpdate: NoAction)
+  tenants      tenants?       @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenant_id], map: "idx_teams_tenant")
+}
+
+model tenants {
+  id                    String                @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  name                  String                @db.VarChar(255)
+  plan_id               String?               @db.Uuid
+  status                String?               @default("active") @db.VarChar(50)
+  email_usage_count     Int?                  @default(0)
+  email_reset_date      DateTime?             @default(now()) @db.Timestamp(6)
+  logo_url              String?
+  primary_color         String?               @default("#2563eb") @db.VarChar(20)
+  company_document      String?               @db.VarChar(50)
+  company_legal_name    String?               @db.VarChar(255)
+  created_at            DateTime?             @default(now()) @db.Timestamp(6)
+  updated_at            DateTime?             @default(now()) @db.Timestamp(6)
+  chatwoot_url          String?               @db.VarChar(255)
+  chatwoot_access_token String?
+  chatwoot_account_id   Int?
+  webhook_token         String?               @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  subscription_ends_at  DateTime?             @db.Timestamp(6)
+  round_robin_active    Boolean?              @default(false)
+  sso_enabled           Boolean?              @default(false)
+  sso_provider          String?               @db.VarChar(50)
+  sso_client_id         String?
+  sso_client_secret     String?
+  sso_tenant_id         String?
+  sso_callback_url      String?
+  brand_name            String?               @db.VarChar(255)
+  brand_favicon_url     String?
+  secondary_color       String?               @default("#64748b") @db.VarChar(20)
+  custom_css            String?
+  hide_powered_by          Boolean?              @default(false)
+  whatsapp_enabled         Boolean?              @default(false)
+  whatsapp_instance        String?               @db.VarChar(255)
+  whatsapp_api_url         String?               @db.VarChar(255)
+  whatsapp_api_key         String?
+  email_enabled            Boolean?              @default(true)
+  email_monthly_quota      Int?
+  whatsapp_monthly_quota   Int?
+  admin_tenant_access      admin_tenant_access[]
+  call_logs             call_logs[]
+  chat_groups           chat_groups[]
+  companies             companies[]
+  contacts              contacts[]
+  deals                 deals[]
+  extensions            extensions[]
+  leads                 leads[]
+  meetings              meetings[]
+  notifications         notifications[]
+  pipelines             pipelines[]
+  products              products[]
+  proposals             proposals[]
+  sip_extensions        sip_extensions[]
+  sip_trunks            sip_trunks[]
+  tasks                 tasks[]
+  teams                 teams[]
+  plans                 plans?                @relation(fields: [plan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users                 users[]
+  webhooks              webhooks[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an index with non-default null sort order and requires additional setup for migrations. Visit https://pris.ly/d/default-index-null-ordering for more info.
+model users {
+  id                    String                @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id             String?               @db.Uuid
+  name                  String                @db.VarChar(255)
+  email                 String                @unique @db.VarChar(255)
+  password_hash         String                @db.VarChar(255)
+  role                  String                @default("user") @db.VarChar(50)
+  is_super_admin        Boolean?              @default(false)
+  chatwoot_user_id      Int?
+  last_lead_assigned_at DateTime?             @db.Timestamp(6)
+  created_at            DateTime?             @default(now()) @db.Timestamp(6)
+  admin_tenant_access   admin_tenant_access[]
+  call_logs             call_logs[]
+  chat_groups           chat_groups[]
+  chat_members          chat_members[]
+  chat_messages         chat_messages[]
+  companies             companies[]
+  contacts              contacts[]
+  deal_comments         deal_comments[]
+  deals                 deals[]
+  extensions            extensions[]
+  lead_logs             lead_logs[]
+  leads                 leads[]
+  meetings              meetings[]
+  notifications         notifications[]
+  pipelines             pipelines[]
+  proposals             proposals[]
+  sip_extensions        sip_extensions[]
+  tasks                 tasks[]
+  team_members          team_members[]
+  teams                 teams[]
+  tenants               tenants?              @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([email], map: "idx_users_email")
+  @@index([tenant_id, last_lead_assigned_at], map: "idx_users_last_assigned")
+}
+
+model webhooks {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id  String?   @db.Uuid
+  name       String    @db.VarChar(255)
+  url        String
+  event      String    @db.VarChar(50)
+  active     Boolean?  @default(true)
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+  tenants    tenants?  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model system_config {
+  id         String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  key        String    @unique @db.VarChar(100)
+  value      String?
+  updated_at DateTime? @default(now()) @db.Timestamp(6)
+}
+
+model license_info {
+  id           String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  license_key  String?
+  fingerprint  String?
+  features     Json?     @default("[]")
+  status       String?   @default("inactive") @db.VarChar(20)
+  issued_at    DateTime? @db.Timestamp(6)
+  expires_at   DateTime? @db.Timestamp(6)
+  activated_at DateTime? @db.Timestamp(6)
+  updated_at   DateTime? @default(now()) @db.Timestamp(6)
+}

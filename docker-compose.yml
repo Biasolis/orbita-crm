@@ -1,22 +1,33 @@
 services:
-  # O serviço 'db' foi removido pois você está usando NeonDB (Nuvem)
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASS}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   backend:
-    build: 
+    build:
       context: ./backend
       dockerfile: Dockerfile
     ports:
       - "3000:3000"
     environment:
-      # CORREÇÃO CRÍTICA: Pega a URL completa do NeonDB direto do .env
       - DATABASE_URL=${DATABASE_URL}
-      
-      # Outras variáveis repassadas do .env
       - NODE_ENV=${NODE_ENV}
       - JWT_SECRET=${JWT_SECRET}
       - FRONTEND_URL=${FRONTEND_URL}
-      
-      # Configurações de E-mail
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USER=${SMTP_USER}
@@ -24,20 +35,24 @@ services:
       - SMTP_FROM=${SMTP_FROM}
       - SMTP_SECURE=${SMTP_SECURE}
     volumes:
-      - ./backend/src:/app/src # Hot Reload
-    # 'depends_on: - db' removido pois não dependemos mais de banco local
+      - ./backend/src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
 
   frontend:
-    build: 
+    build:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
       - "3001:3000"
     environment:
-      # Pega do .env para garantir consistência
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
     volumes:
-      - ./frontend/src:/app/src # Hot Reload
+      - ./frontend/src:/app/src
       - ./frontend/public:/app/public
     depends_on:
       - backend
+
+volumes:
+  postgres_data:

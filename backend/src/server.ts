@@ -24,7 +24,8 @@ import { publicApiRoutes } from './routes/public_api';
 import { notificationRoutes } from './routes/notifications';
 import { chatRoutes } from './routes/chat';
 import { callRoutes } from './routes/calls';
-import { pabxRoutes } from './routes/pabx'; // <--- NOVA ROTA PABX
+import { pabxRoutes } from './routes/pabx';
+import { teamRoutes } from './routes/teams';
 
 dotenv.config();
 
@@ -76,8 +77,8 @@ server.register(notificationRoutes, { prefix: '/api/notifications' });
 server.register(chatRoutes, { prefix: '/api/chat' });
 server.register(callRoutes, { prefix: '/api/calls' });
 
-// REGISTRO DA ROTA PABX (Correção do Erro 404)
 server.register(pabxRoutes, { prefix: '/api/pabx' });
+server.register(teamRoutes, { prefix: '/api/teams' });
 
 const start = async () => {
   try {

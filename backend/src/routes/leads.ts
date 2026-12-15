@@ -1,231 +1,118 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db/client';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../db/client';
 import { authenticate } from '../middleware/auth';
 
 export async function leadRoutes(app: FastifyInstance) {
-  // Protege todas as rotas
   app.addHook('onRequest', authenticate);
 
-  // ===========================================================================
-  // 1. LISTAGEM E FILTROS
-  // ===========================================================================
-  
-  app.get('/pool', async (request, reply) => {
+  app.get('/pool', async (request) => {
     const { tenantId } = request.user!;
-    try {
-      const result = await db.query(`
-        SELECT * FROM leads 
-        WHERE tenant_id = $1 
-          AND status = 'new' 
-          AND user_id IS NULL
-        ORDER BY created_at DESC
-      `, [tenantId]);
-      return result.rows;
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to fetch lead pool' });
-    }
+    return prisma.leads.findMany({ where: { tenant_id: tenantId, status: 'new', user_id: null }, orderBy: { created_at: 'desc' } });
   });
 
-  app.get('/mine', async (request, reply) => {
+  app.get('/mine', async (request) => {
     const { tenantId, userId } = request.user!;
-    try {
-      const result = await db.query(`
-        SELECT * FROM leads 
-        WHERE tenant_id = $1 
-          AND user_id = $2 
-          AND status = 'in_progress'
-        ORDER BY captured_at DESC
-      `, [tenantId, userId]);
-      return result.rows;
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to fetch your leads' });
-    }
+    return prisma.leads.findMany({ where: { tenant_id: tenantId, user_id: userId, status: 'in_progress' }, orderBy: { captured_at: 'desc' } });
   });
 
-  app.get('/converted', async (request, reply) => {
+  app.get('/converted', async (request) => {
     const { tenantId } = request.user!;
-    try {
-      const query = `
-        SELECT * FROM leads 
-        WHERE tenant_id = $1 AND status = 'converted'
-        ORDER BY converted_at DESC
-      `;
-      const result = await db.query(query, [tenantId]);
-      return result.rows;
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to fetch converted leads' });
-    }
+    return prisma.leads.findMany({ where: { tenant_id: tenantId, status: 'converted' }, orderBy: { converted_at: 'desc' } });
   });
 
-  app.get('/lost', async (request, reply) => {
+  app.get('/lost', async (request) => {
     const { tenantId } = request.user!;
-    try {
-      const result = await db.query(`
-        SELECT * FROM leads 
-        WHERE tenant_id = $1 AND status = 'lost'
-        ORDER BY created_at DESC
-      `, [tenantId]);
-      return result.rows;
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to fetch lost leads' });
-    }
+    return prisma.leads.findMany({ where: { tenant_id: tenantId, status: 'lost' }, orderBy: { created_at: 'desc' } });
   });
 
   app.get('/:id/logs', async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { tenantId } = request.user!;
-    
-    const check = await db.query('SELECT id FROM leads WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
-    if (check.rowCount === 0) return reply.status(404).send({ error: 'Lead not found' });
 
-    try {
-        const result = await db.query(`
-            SELECT l.*, u.name as user_name 
-            FROM lead_logs l
-            LEFT JOIN users u ON l.user_id = u.id
-            WHERE l.lead_id = $1
-            ORDER BY l.created_at DESC
-        `, [id]);
-        return result.rows;
-    } catch (error) {
-        return reply.status(500).send({ error: 'Failed to fetch logs' });
-    }
+    const lead = await prisma.leads.findFirst({ where: { id, tenant_id: tenantId } });
+    if (!lead) return reply.status(404).send({ error: 'Lead not found' });
+
+    const logs = await prisma.lead_logs.findMany({
+      where: { lead_id: id },
+      include: { users: { select: { name: true } } },
+      orderBy: { created_at: 'desc' },
+    });
+    return logs.map(l => ({ ...l, user_name: l.users?.name }));
   });
-
-  // ===========================================================================
-  // 2. AÇÕES DE FLUXO
-  // ===========================================================================
 
   app.post('/:id/claim', async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { tenantId, userId } = request.user!;
 
     try {
-      const result = await db.query(`
-        UPDATE leads 
-        SET user_id = $1, status = 'in_progress', captured_at = NOW()
-        WHERE id = $2 AND tenant_id = $3 AND user_id IS NULL
-        RETURNING *
-      `, [userId, id, tenantId]);
+      const result = await prisma.leads.updateMany({
+        where: { id, tenant_id: tenantId, user_id: null },
+        data: { user_id: userId, status: 'in_progress', captured_at: new Date() },
+      });
+      if (result.count === 0) return reply.status(409).send({ error: 'Este lead já foi pego ou não está disponível.' });
 
-      if (result.rowCount === 0) {
-        return reply.status(409).send({ error: 'Este lead já foi pego ou não está disponível.' });
-      }
-
-      await db.query(`INSERT INTO lead_logs (lead_id, user_id, action) VALUES ($1, $2, 'claimed')`, [id, userId]);
-
-      return { message: 'Lead capturado com sucesso!', lead: result.rows[0] };
-    } catch (error) {
-      console.error(error);
+      await prisma.lead_logs.create({ data: { lead_id: id, user_id: userId, action: 'claimed' } });
+      const lead = await prisma.leads.findUnique({ where: { id } });
+      return { message: 'Lead capturado com sucesso!', lead };
+    } catch {
       return reply.status(500).send({ error: 'Failed to claim lead' });
     }
   });
 
   app.post('/:id/lose', async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const bodySchema = z.object({ reason: z.string().min(1) });
-    const { reason } = bodySchema.parse(request.body);
+    const { reason } = z.object({ reason: z.string().min(1) }).parse(request.body);
     const { tenantId, userId, role } = request.user!;
 
-    try {
-      let query = `
-        UPDATE leads 
-        SET status = 'lost', loss_reason = $1 
-        WHERE id = $2 AND tenant_id = $3
-      `;
-      const params: any[] = [reason, id, tenantId];
+    const where: any = { id, tenant_id: tenantId };
+    if (role === 'agent') where.user_id = userId;
 
-      if (role === 'agent') {
-        query += ` AND user_id = $4`;
-        params.push(userId);
-      }
+    const result = await prisma.leads.updateMany({ where, data: { status: 'lost', loss_reason: reason } });
+    if (result.count === 0) return reply.status(404).send({ error: 'Lead not found or permission denied' });
 
-      const result = await db.query(query, params);
-      
-      if (result.rowCount === 0) return reply.status(404).send({ error: 'Lead not found or permission denied' });
-      
-      await db.query(`
-        INSERT INTO lead_logs (lead_id, user_id, action, details) 
-        VALUES ($1, $2, 'lost', $3)
-      `, [id, userId, JSON.stringify({ reason })]);
-
-      return { message: 'Lead marked as lost' };
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to update lead' });
-    }
+    await prisma.lead_logs.create({ data: { lead_id: id, user_id: userId, action: 'lost', details: { reason } } });
+    return { message: 'Lead marked as lost' };
   });
 
   app.post('/:id/convert', async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { tenantId, userId, role } = request.user!;
-    
-    const client = await db.getClient();
+
+    const leadWhere: any = { id, tenant_id: tenantId };
+    if (role === 'agent') leadWhere.user_id = userId;
+
     try {
-      await client.query('BEGIN');
+      const result = await prisma.$transaction(async (tx) => {
+        const lead = await tx.leads.findFirst({ where: leadWhere });
+        if (!lead) throw new Error('Lead not found or permission denied');
+        if (lead.status === 'converted') throw new Error('Lead already converted');
 
-      let leadQuery = 'SELECT * FROM leads WHERE id = $1 AND tenant_id = $2';
-      const params: any[] = [id, tenantId];
-      if (role === 'agent') {
-         leadQuery += ' AND user_id = $3';
-         params.push(userId);
-      }
+        let companyId: string | null = null;
+        if (lead.company_name) {
+          const company = await tx.companies.create({ data: { tenant_id: tenantId, user_id: userId, name: lead.company_name, website: lead.website, address: lead.address } });
+          companyId = company.id;
+        }
 
-      const leadRes = await client.query(leadQuery, params);
-      if (leadRes.rowCount === 0) throw new Error('Lead not found or permission denied');
-      const lead = leadRes.rows[0];
+        const contact = await tx.contacts.create({
+          data: { tenant_id: tenantId, user_id: userId, name: lead.name, email: lead.email, phone: lead.phone, mobile: lead.mobile, company_id: companyId, address: lead.address },
+        });
 
-      if (lead.status === 'converted') throw new Error('Lead already converted');
+        await tx.leads.update({ where: { id }, data: { status: 'converted', converted_at: new Date() } });
+        await tx.lead_logs.create({ data: { lead_id: id, user_id: userId, action: 'converted', details: { contact_id: contact.id } } });
 
-      let companyId = null;
-      if (lead.company_name) {
-        const compRes = await client.query(`
-            INSERT INTO companies (tenant_id, user_id, name, website, address) 
-            VALUES ($1, $2, $3, $4, $5) RETURNING id
-        `, [tenantId, userId, lead.company_name, lead.website, lead.address]);
-        companyId = compRes.rows[0].id;
-      }
+        return { contact_id: contact.id, company_id: companyId };
+      });
 
-      const contactRes = await client.query(`
-        INSERT INTO contacts (tenant_id, user_id, name, email, phone, mobile, company_id, address)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        RETURNING id
-      `, [tenantId, userId, lead.name, lead.email, lead.phone, lead.mobile, companyId, lead.address]);
-
-      await client.query(`
-        UPDATE leads 
-        SET status = 'converted', converted_at = NOW() 
-        WHERE id = $1
-      `, [id]);
-
-      await client.query(`
-         INSERT INTO lead_logs (lead_id, user_id, action, details) 
-         VALUES ($1, $2, 'converted', $3)
-      `, [id, userId, JSON.stringify({ contact_id: contactRes.rows[0].id })]);
-
-      await client.query('COMMIT');
-      
-      return { 
-        message: 'Lead converted successfully', 
-        contact_id: contactRes.rows[0].id,
-        company_id: companyId 
-      };
-
+      return { message: 'Lead converted successfully', ...result };
     } catch (error: any) {
-      await client.query('ROLLBACK');
-      console.error(error);
       return reply.status(500).send({ error: error.message || 'Failed to convert lead' });
-    } finally {
-      client.release();
     }
   });
 
-  // ===========================================================================
-  // 3. CRIAÇÃO E IMPORTAÇÃO
-  // ===========================================================================
-
   app.post('/', async (request, reply) => {
-    const createSchema = z.object({
+    const data = z.object({
       name: z.string().min(2),
       email: z.string().email().optional().or(z.literal('')),
       phone: z.string().optional(),
@@ -236,104 +123,70 @@ export async function leadRoutes(app: FastifyInstance) {
       address: z.string().optional(),
       source: z.string().optional(),
       notes: z.string().optional(),
-    });
+    }).parse(request.body);
 
-    const data = createSchema.parse(request.body);
-    const { tenantId, role, userId } = request.user!; // Adicionado userId aqui
-    const client = await db.getClient();
+    const { tenantId, userId } = request.user!;
 
     try {
-      await client.query('BEGIN');
+      const lead = await prisma.$transaction(async (tx) => {
+        const tenant = await tx.tenants.findUnique({ where: { id: tenantId }, select: { round_robin_active: true } });
+        const isRR = tenant?.round_robin_active === true;
 
-      // 1. Check Round Robin Config
-      const tenantConfig = await client.query(
-        'SELECT round_robin_active FROM tenants WHERE id = $1', 
-        [tenantId]
-      );
-      const isRoundRobinActive = tenantConfig.rows[0]?.round_robin_active === true;
+        let assignedUserId: string | null = null;
+        let status = 'new';
+        let capturedAt: Date | null = null;
 
-      let assignedUserId = null;
-      let status = 'new';
-      let capturedAt = null;
-
-      // 2. Round Robin Logic
-      if (isRoundRobinActive) {
-        const agentRes = await client.query(`
-            SELECT id FROM users 
-            WHERE tenant_id = $1 
-              AND role IN ('agent', 'admin', 'owner') 
-            ORDER BY last_lead_assigned_at ASC NULLS FIRST
-            LIMIT 1
-            FOR UPDATE SKIP LOCKED
-        `, [tenantId]);
-
-        if (agentRes.rowCount && agentRes.rowCount > 0) {
-            assignedUserId = agentRes.rows[0].id;
+        if (isRR) {
+          // FOR UPDATE SKIP LOCKED needs raw SQL
+          const agents = await tx.$queryRaw<{ id: string }[]>(
+            Prisma.sql`SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND role IN ('agent','admin','owner') ORDER BY last_lead_assigned_at ASC NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED`
+          );
+          if (agents.length > 0) {
+            assignedUserId = agents[0].id;
             status = 'in_progress';
             capturedAt = new Date();
-
-            await client.query(`
-                UPDATE users SET last_lead_assigned_at = NOW() WHERE id = $1
-            `, [assignedUserId]);
+            await tx.users.update({ where: { id: assignedUserId }, data: { last_lead_assigned_at: new Date() } });
+          }
         }
-      }
 
-      // 3. Insert Lead
-      const result = await client.query(`
-        INSERT INTO leads (
-            tenant_id, user_id, status, captured_at,
-            name, email, phone, mobile, company_name, 
-            position, website, address, source, notes
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-        RETURNING *
-      `, [
-        tenantId, assignedUserId, status, capturedAt,
-        data.name, data.email, data.phone, data.mobile, 
-        data.company_name, data.position, data.website, data.address, 
-        data.source, data.notes
-      ]);
+        const lead = await tx.leads.create({
+          data: {
+            tenant_id: tenantId,
+            user_id: assignedUserId,
+            status,
+            captured_at: capturedAt,
+            name: data.name,
+            email: data.email || null,
+            phone: data.phone,
+            mobile: data.mobile,
+            company_name: data.company_name,
+            position: data.position,
+            website: data.website,
+            address: data.address,
+            source: data.source,
+          },
+        });
 
-      const newLead = result.rows[0];
+        await tx.lead_logs.create({ data: { lead_id: lead.id, user_id: userId, action: 'created', details: { source: 'manual' } } });
 
-      await client.query(`
-        INSERT INTO lead_logs (lead_id, user_id, action, details) 
-        VALUES ($1, $2, 'created', $3)
-      `, [newLead.id, userId, JSON.stringify({ source: 'manual', role })]); // Usando variável userId segura
+        if (assignedUserId) {
+          await tx.lead_logs.create({ data: { lead_id: lead.id, user_id: assignedUserId, action: 'claimed', details: { method: 'round_robin_auto' } } });
+          await tx.notifications.create({ data: { tenant_id: tenantId, user_id: assignedUserId, title: 'Novo Lead Atribuído 🚀', message: 'Você recebeu um novo lead via distribuição automática.', link: '/dashboard/leads/mine' } });
+        }
 
-      // 4. NOTIFICATION & LOG (Se foi atribuído)
-      if (assignedUserId) {
-        await client.query(`
-            INSERT INTO lead_logs (lead_id, user_id, action, details) 
-            VALUES ($1, $2, 'claimed', $3)
-        `, [newLead.id, assignedUserId, JSON.stringify({ method: 'round_robin_auto' })]);
+        return lead;
+      });
 
-        // CRIA NOTIFICAÇÃO PARA O VENDEDOR
-        await client.query(`
-            INSERT INTO notifications (tenant_id, user_id, title, message, link)
-            VALUES ($1, $2, 'Novo Lead Atribuído 🚀', 'Você recebeu um novo lead via distribuição automática.', '/dashboard/leads/mine')
-        `, [tenantId, assignedUserId]);
-      }
-
-      await client.query('COMMIT');
-      return reply.status(201).send(newLead);
-
-    } catch (error) {
-      await client.query('ROLLBACK');
-      console.error(error);
+      return reply.status(201).send(lead);
+    } catch {
       return reply.status(500).send({ error: 'Failed to create lead' });
-    } finally {
-      client.release();
     }
   });
 
   app.post('/import', async (request, reply) => {
-    // CORREÇÃO: Uso de ! em vez de ? para evitar erro de build
-    if (request.user!.role === 'agent') {
-        return reply.status(403).send({ error: 'Apenas administradores podem importar leads.' });
-    }
+    if (request.user!.role === 'agent') return reply.status(403).send({ error: 'Apenas administradores podem importar leads.' });
 
-    const importSchema = z.object({
+    const { leads } = z.object({
       leads: z.array(z.object({
         name: z.string().min(1),
         email: z.string().optional(),
@@ -344,61 +197,33 @@ export async function leadRoutes(app: FastifyInstance) {
         address: z.string().optional(),
         website: z.string().optional(),
         source: z.string().optional(),
-      }))
-    });
+      })),
+    }).parse(request.body);
 
-    const { leads } = importSchema.parse(request.body);
     const { tenantId } = request.user!;
-    const client = await db.getClient();
+    let insertedCount = 0;
 
     try {
-      await client.query('BEGIN'); 
-      let insertedCount = 0;
-
-      for (const lead of leads) {
-        if (lead.email) {
-            const check = await client.query('SELECT id FROM leads WHERE email = $1 AND tenant_id = $2', [lead.email, tenantId]);
-            if (check.rowCount && check.rowCount > 0) continue; 
+      await prisma.$transaction(async (tx) => {
+        for (const lead of leads) {
+          if (lead.email) {
+            const exists = await tx.leads.findFirst({ where: { email: lead.email, tenant_id: tenantId } });
+            if (exists) continue;
+          }
+          await tx.leads.create({ data: { tenant_id: tenantId, user_id: null, status: 'new', name: lead.name, email: lead.email ?? null, phone: lead.phone ?? null, mobile: lead.mobile ?? null, company_name: lead.company_name ?? null, position: lead.position ?? null, address: lead.address ?? null, website: lead.website ?? null, source: lead.source ?? 'Importado via CSV' } });
+          insertedCount++;
         }
-
-        await client.query(`
-          INSERT INTO leads (
-            tenant_id, user_id, status,
-            name, email, phone, mobile, company_name, 
-            position, address, website, source
-          )
-          VALUES ($1, NULL, 'new', $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        `, [
-          tenantId, 
-          lead.name, 
-          lead.email || null, 
-          lead.phone || null, 
-          lead.mobile || null,
-          lead.company_name || null, 
-          lead.position || null,
-          lead.address || null,
-          lead.website || null,
-          lead.source || 'Importado via CSV'
-        ]);
-        insertedCount++;
-      }
-
-      await client.query('COMMIT');
+      });
       return { message: 'Import successful', count: insertedCount };
-
-    } catch (error) {
-      await client.query('ROLLBACK');
+    } catch {
       return reply.status(500).send({ error: 'Failed to import leads' });
-    } finally {
-      client.release();
     }
   });
 
   app.put('/:id', async (request, reply) => {
     const { tenantId, role, userId } = request.user!;
-    const paramsSchema = z.object({ id: z.string().uuid() });
-    
-    const updateSchema = z.object({
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const data = z.object({
       name: z.string().optional(),
       email: z.string().optional(),
       phone: z.string().optional(),
@@ -407,61 +232,26 @@ export async function leadRoutes(app: FastifyInstance) {
       position: z.string().optional(),
       website: z.string().optional(),
       address: z.string().optional(),
-      notes: z.string().optional()
-    });
+      notes: z.string().optional(),
+    }).parse(request.body);
 
-    const { id } = paramsSchema.parse(request.params);
-    const data = updateSchema.parse(request.body);
+    const where: any = { id, tenant_id: tenantId };
+    if (role === 'agent') where.user_id = userId;
 
-    try {
-      const fields: string[] = [];
-      const values: any[] = [];
-      let idx = 1;
+    const updateData: any = {};
+    Object.entries(data).forEach(([k, v]) => { if (v !== undefined) updateData[k] = v; });
+    if (!Object.keys(updateData).length) return reply.send({ message: 'No changes' });
 
-      Object.entries(data).forEach(([key, value]) => {
-        if (value !== undefined) {
-          fields.push(`${key} = $${idx}`);
-          values.push(value);
-          idx++;
-        }
-      });
-
-      if (fields.length === 0) return reply.send({ message: 'No changes' });
-
-      values.push(id, tenantId);
-      let query = `UPDATE leads SET ${fields.join(', ')} WHERE id = $${idx} AND tenant_id = $${idx+1}`;
-
-      if (role === 'agent') {
-          values.push(userId);
-          query += ` AND user_id = $${idx+2}`;
-      }
-
-      const result = await db.query(`${query} RETURNING *`, values);
-      
-      if (result.rowCount === 0) {
-          return reply.status(404).send({ error: 'Lead not found or permission denied' });
-      }
-
-      return result.rows[0];
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to update lead' });
-    }
+    const result = await prisma.leads.updateMany({ where, data: updateData });
+    if (result.count === 0) return reply.status(404).send({ error: 'Lead not found or permission denied' });
+    return prisma.leads.findUnique({ where: { id } });
   });
 
   app.delete('/:id', async (request, reply) => {
-      // CORREÇÃO: Uso de ! em vez de ? para evitar erro de build
-      if (request.user!.role === 'agent') {
-          return reply.status(403).send({ error: 'Vendedores não podem excluir leads.' });
-      }
-
-      const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-      const { tenantId } = request.user!;
-
-      try {
-        await db.query('DELETE FROM leads WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
-        return { message: 'Deleted' };
-      } catch (error) {
-        return reply.status(500).send({ error: 'Failed to delete lead' });
-      }
+    if (request.user!.role === 'agent') return reply.status(403).send({ error: 'Vendedores não podem excluir leads.' });
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { tenantId } = request.user!;
+    await prisma.leads.deleteMany({ where: { id, tenant_id: tenantId } });
+    return { message: 'Deleted' };
   });
 }

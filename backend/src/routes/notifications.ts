@@ -1,63 +1,32 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db/client';
+import { prisma } from '../db/client';
 import { authenticate } from '../middleware/auth';
 
 export async function notificationRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate);
 
-  // GET /api/notifications (Listar não lidas ou todas)
-  app.get('/', async (request, reply) => {
+  app.get('/', async (request) => {
     const { userId, tenantId } = request.user!;
     const { unreadOnly } = request.query as { unreadOnly?: string };
 
-    try {
-      let query = `
-        SELECT * FROM notifications 
-        WHERE user_id = $1 AND tenant_id = $2 
-      `;
-      const params: any[] = [userId, tenantId];
-
-      if (unreadOnly === 'true') {
-        query += ` AND is_read = false`;
-      }
-
-      query += ` ORDER BY created_at DESC LIMIT 50`;
-
-      const result = await db.query(query, params);
-      return result.rows;
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to fetch notifications' });
-    }
+    return prisma.notifications.findMany({
+      where: { user_id: userId, tenant_id: tenantId, ...(unreadOnly === 'true' ? { is_read: false } : {}) },
+      orderBy: { created_at: 'desc' },
+      take: 50,
+    });
   });
 
-  // PATCH /api/notifications/:id/read (Marcar como lida)
-  app.patch('/:id/read', async (request, reply) => {
+  app.patch('/:id/read', async (request) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { userId } = request.user!;
-
-    try {
-      await db.query(`
-        UPDATE notifications SET is_read = true 
-        WHERE id = $1 AND user_id = $2
-      `, [id, userId]);
-      return { success: true };
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to update notification' });
-    }
+    await prisma.notifications.updateMany({ where: { id, user_id: userId }, data: { is_read: true } });
+    return { success: true };
   });
 
-  // PATCH /api/notifications/read-all (Marcar todas como lidas)
-  app.patch('/read-all', async (request, reply) => {
+  app.patch('/read-all', async (request) => {
     const { userId, tenantId } = request.user!;
-    try {
-      await db.query(`
-        UPDATE notifications SET is_read = true 
-        WHERE user_id = $1 AND tenant_id = $2 AND is_read = false
-      `, [userId, tenantId]);
-      return { success: true };
-    } catch (error) {
-      return reply.status(500).send({ error: 'Failed to update notifications' });
-    }
+    await prisma.notifications.updateMany({ where: { user_id: userId, tenant_id: tenantId, is_read: false }, data: { is_read: true } });
+    return { success: true };
   });
 }

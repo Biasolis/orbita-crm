@@ -3,17 +3,15 @@
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { 
-  LayoutDashboard, Users, Trello, Settings, LogOut, Hexagon, Package, FileText, 
-  Building2, CalendarCheck, Filter, Users2, BarChart3, 
-  ShieldAlert, CreditCard, ChevronDown, ChevronRight, Lock, Bell, MessageSquare, Phone 
+import {
+  LayoutDashboard, Users, Trello, Settings, LogOut, Hexagon, Package, FileText,
+  Building2, CalendarCheck, Filter, Users2, BarChart3,
+  Bell, MessageSquare, ExternalLink
 } from 'lucide-react';
 import Cookies from 'js-cookie';
 import api from '@/services/api';
 import styles from './layout.module.css';
 import { SocketProvider } from '@/contexts/SocketContext';
-import { WebphoneProvider } from '@/contexts/WebphoneContext';
-import HeaderCallStatus from '@/components/layout/HeaderCallStatus';
 
 // --- Interface de Notificação ---
 interface Notification {
@@ -35,8 +33,7 @@ export default function DashboardLayout({
   
   const [user, setUser] = useState<{ name: string; role: string; is_super_admin?: boolean } | null>(null);
   const [tenantLogo, setTenantLogo] = useState<string | null>(null);
-  const [companyName, setCompanyName] = useState<string>(''); 
-  const [isAdminExpanded, setIsAdminExpanded] = useState(false);
+  const [companyName, setCompanyName] = useState<string>('');
 
   // Estados de Notificação
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -56,9 +53,6 @@ export default function DashboardLayout({
     try {
       const parsedUser = JSON.parse(userData);
       setUser(parsedUser);
-      if (pathname.includes('/dashboard/admin')) {
-        setIsAdminExpanded(true);
-      }
     } catch (e) {
       router.push('/');
     }
@@ -143,35 +137,25 @@ export default function DashboardLayout({
 
   // --- LÓGICA DE PERMISSÃO DO MENU ---
   const allMenuItems = [
-    { name: 'Visão Geral', icon: LayoutDashboard, href: '/dashboard', roles: ['owner', 'admin', 'agent'] },
-    // Chat e Webphone Integrados no Menu
-    { name: 'Chat Interno', icon: MessageSquare, href: '/dashboard/chat', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Webphone', icon: Phone, href: '/dashboard/webphone', roles: ['owner', 'admin', 'agent'] },
-    
-    { name: 'Leads', icon: Filter, href: '/dashboard/leads', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Contatos', icon: Users, href: '/dashboard/contacts', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Empresas', icon: Building2, href: '/dashboard/companies', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Funis de Venda', icon: Trello, href: '/dashboard/pipelines', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Agenda', icon: CalendarCheck, href: '/dashboard/tasks', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Produtos', icon: Package, href: '/dashboard/products', roles: ['owner', 'admin', 'agent'] },
-    { name: 'Propostas', icon: FileText, href: '/dashboard/proposals', roles: ['owner', 'admin', 'agent'] },
-    
-    // Itens restritos
-    { name: 'Relatórios', icon: BarChart3, href: '/dashboard/reports', roles: ['owner', 'admin'] },
-    { name: 'Equipe', icon: Users2, href: '/dashboard/team', roles: ['owner', 'admin'] },
+    { name: 'Visão Geral', icon: LayoutDashboard, href: '/dashboard', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Chat Interno', icon: MessageSquare, href: '/dashboard/chat', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Leads', icon: Filter, href: '/dashboard/leads', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Contatos', icon: Users, href: '/dashboard/contacts', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Empresas', icon: Building2, href: '/dashboard/companies', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Funis de Venda', icon: Trello, href: '/dashboard/pipelines', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Gerenciar Funis', icon: Trello, href: '/dashboard/pipelines/manage', roles: ['owner', 'admin'] },
+    { name: 'Agenda', icon: CalendarCheck, href: '/dashboard/tasks', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Produtos', icon: Package, href: '/dashboard/products', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Propostas', icon: FileText, href: '/dashboard/proposals', roles: ['owner', 'admin', 'supervisor', 'agent'] },
+    { name: 'Relatórios', icon: BarChart3, href: '/dashboard/reports', roles: ['owner', 'admin', 'supervisor'] },
+    { name: 'Usuários e Times', icon: Users2, href: '/dashboard/team', roles: ['owner', 'admin'] },
     { name: 'Configurações', icon: Settings, href: '/dashboard/settings', roles: ['owner', 'admin'] },
   ];
 
   const visibleMenuItems = allMenuItems.filter(item => item.roles.includes(user.role));
 
-  const adminItems = [
-    { name: 'Gerir Empresas', icon: ShieldAlert, href: '/dashboard/admin/tenants' },
-    { name: 'Gerir Planos', icon: CreditCard, href: '/dashboard/admin/plans' },
-  ];
-
   return (
     <SocketProvider>
-      <WebphoneProvider>
         <div className={styles.container}>
           <aside className={styles.sidebar}>
             <div className={styles.sidebarHeader}>
@@ -208,33 +192,15 @@ export default function DashboardLayout({
 
               {user.is_super_admin === true && (
                 <div style={{ marginTop: '1rem', borderTop: '1px solid #e5e7eb', paddingTop: '1rem' }}>
-                  <div style={{ padding: '0 1rem 0.5rem 1rem', fontSize: '0.75rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase' }}>
-                    Administração
-                  </div>
-                  <button 
-                    onClick={() => setIsAdminExpanded(!isAdminExpanded)}
+                  <button
+                    onClick={() => window.open('/admin', '_blank')}
                     className={styles.navItem}
-                    style={{ justifyContent: 'space-between', color: '#b91c1c' }}
+                    style={{ color: '#b91c1c', fontWeight: 600, gap: '0.75rem' }}
+                    title="Abrir painel administrativo em nova guia"
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      <Lock size={18} />
-                      <span style={{ fontWeight: 600 }}>Super Admin</span>
-                    </div>
-                    {isAdminExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                    <ExternalLink size={18} />
+                    <span>Painel Admin</span>
                   </button>
-                  {isAdminExpanded && (
-                    <div className={styles.submenu}>
-                      {adminItems.map((item) => {
-                        const Icon = item.icon;
-                        return (
-                          <Link key={item.href} href={item.href} className={`${styles.subItem} ${pathname === item.href ? styles.subItemActive : ''}`}>
-                            <Icon size={16} />
-                            <span>{item.name}</span>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               )}
             </nav>
@@ -254,16 +220,12 @@ export default function DashboardLayout({
           <main className={styles.main}>
             <header className={styles.topbar} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h1 className={styles.pageTitle}>
-                {adminItems.find(i => i.href === pathname)?.name || 
-                 visibleMenuItems.find(i => i.href === pathname || (i.href !== '/dashboard' && pathname.startsWith(i.href)))?.name || 
+                {visibleMenuItems.find(i => i.href === pathname || (i.href !== '/dashboard' && pathname.startsWith(i.href)))?.name ||
                  'Dashboard'}
               </h1>
 
               <div className="flex items-center gap-4">
                  
-                 {/* --- INDICADOR DE CHAMADA NO HEADER (Só aparece se inCall=true) --- */}
-                 <HeaderCallStatus />
-
                  {/* --- NOTIFICAÇÕES --- */}
                  <div style={{ position: 'relative' }} ref={notifDropdownRef}>
                     <div 
@@ -340,7 +302,6 @@ export default function DashboardLayout({
             </div>
           </main>
         </div>
-      </WebphoneProvider>
     </SocketProvider>
   );
 }
